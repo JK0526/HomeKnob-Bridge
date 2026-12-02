@@ -1,6 +1,6 @@
 # HomeKnob Bridge
 
-HomeKnob Bridge `0.9.8-homeknob.3` 搭配 HomeKnob 韌體 `0.3.0-dev.1`。整合網域為 `homeknob`，安裝目錄為 `custom_components/homeknob`，使用 `_homeknob._tcp.local.` 發現設備，直連 TCP 埠為 8240–8247。可與原版 HomeTiles Bridge 同時運行。
+HomeKnob Bridge `0.9.8-homeknob.4` 搭配 HomeKnob 韌體 `0.3.0-dev.2`。整合網域為 `homeknob`，安裝目錄為 `custom_components/homeknob`，使用 `_homeknob._tcp.local.` 發現設備，直連 TCP 埠為 8240–8247。可與原版 HomeTiles Bridge 同時運行。
 
 ## 安裝
 

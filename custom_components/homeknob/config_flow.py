@@ -61,7 +61,10 @@ class HomeKnobConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self.identity = identity
         self.context["title_placeholders"] = {"name": f"HomeKnob-{identity[-4:].upper()}"}
         await self.async_set_unique_id(identity)
-        return await self.async_step_confirm()
+        # Discovery (or an explicit manual-IP submission) already identifies
+        # the device. Start the protected exchange immediately; the six-digit
+        # comparison remains the user's confirmation before any key is saved.
+        return await self.async_step_confirm({})
 
     async def async_step_user(self, user_input=None):
         errors = {}
@@ -80,7 +83,7 @@ class HomeKnobConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     errors["base"] = "pair_closed"
                 else:
                     await self.async_set_unique_id(self.identity)
-                    return await self.async_step_confirm()
+                    return await self.async_step_confirm({})
             except (ValueError, aiohttp.ClientError, TimeoutError):
                 errors["base"] = "cannot_connect"
         return self.async_show_form(step_id="user", data_schema=vol.Schema({
