@@ -1,0 +1,91 @@
+{
+  "title": "HomeKnob Bridge",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Pair by IP",
+        "description": "Open HA pairing in the knob settings first.",
+        "data": {
+          "host": "Knob IPv4 address"
+        }
+      },
+      "confirm": {
+        "title": "Pair HomeKnob",
+        "description": "Begin pairing with {host}."
+      },
+      "number": {
+        "title": "Compare six digits",
+        "description": "Confirm {number} appears on the knob, then confirm on both devices.",
+        "data": {
+          "matches": "The numbers match"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect.",
+      "pair_closed": "Open HA pairing on the knob first."
+    },
+    "abort": {
+      "cannot_connect": "Could not connect.",
+      "pair_closed": "Open HA pairing on the knob first.",
+      "pair_failed": "Pairing did not finish. Try again.",
+      "paired_again": "Paired again."
+    },
+    "progress": {
+      "link_wait": "Waiting for the knob…",
+      "link_finish": "Waiting for both confirmations…"
+    }
+  },
+  "options": {
+    "step": {
+      "homeknob": {
+        "title": "Manage HomeKnob pages",
+        "description": "Up to 12 pages. Saved changes sync automatically.",
+        "menu_options": {
+          "homeknob_add": "Add page",
+          "homeknob_edit": "Edit, reorder or disable page",
+          "homeknob_remove": "Remove page"
+        }
+      },
+      "homeknob_add": {
+        "title": "Add page",
+        "data": {
+          "kind": "Control type"
+        }
+      },
+      "homeknob_edit": {
+        "title": "Select a page to edit",
+        "data": {
+          "page": "Page"
+        }
+      },
+      "homeknob_remove": {
+        "title": "Remove page",
+        "data": {
+          "page": "Page to remove"
+        }
+      },
+      "homeknob_page": {
+        "title": "Page settings",
+        "description": "Leave the name blank to use the template title.",
+        "data": {
+          "name": "Display name",
+          "enabled": "Enabled",
+          "position": "Position",
+          "entity": "Entity",
+          "scene_home": "Scene · Home",
+          "scene_away": "Scene · Away",
+          "scene_night": "Scene · Good night"
+        }
+      }
+    },
+    "error": {
+      "homeknob_unsupported": "Choose an entity that supports this control.",
+      "homeknob_name": "Use up to 24 supported Traditional Chinese, ASCII or punctuation characters."
+    },
+    "abort": {
+      "homeknob_limit": "The 12-page limit has been reached.",
+      "homeknob_stale": "Page settings changed. Reopen the form and try again."
+    }
+  }
+}

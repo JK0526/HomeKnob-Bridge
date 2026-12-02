@@ -1,11 +1,15 @@
-# HomeKnob Stage 2B 測試版
+# HomeKnob Bridge
 
-支援 HomeKnob `0.2.0-dev.3`。Bridge `0.9.8-homeknob.2` 以 HomeTiles Bridge v0.9.8 為基礎，整合網域為 `tab5_lvgl`。
+HomeKnob Bridge `0.9.8-homeknob.3` 搭配 HomeKnob 韌體 `0.3.0-dev.1`。整合網域為 `homeknob`，安裝目錄為 `custom_components/homeknob`，使用 `_homeknob._tcp.local.` 發現設備，直連 TCP 埠為 8240–8247。可與原版 HomeTiles Bridge 同時運行。
 
-1. 在獨立測試 HA 的 HACS 新增自訂儲存庫 `JK0526/HomeKnob-Bridge`，類型選「整合」，下載 `v0.9.8-homeknob.2` 並重啟。也可將 ZIP 的 `custom_components/tab5_lvgl` 放進測試 HA 設定目錄。
-2. 旋鈕使用 Captive Portal 入網，在 HA 透過發現卡片或手動 IP 加入，核對兩端的六位數。
-3. 開啟個別 HomeKnob 的設定，綁定亮度、冷氣、窗簾、色溫、音量及三個場景。儲存後立即生效。
+## 安裝
 
-Bridge 依 HA 實體能力提供數值範圍、步階及支援操作。旋鈕使用既有加密 Link v1，僅控制該台的已綁定實體。重連會取得完整快照，舊命令與場景不補送。原有 HomeTiles 裝置沿用既有協定，Stage 2A 韌體仍可使用原亮度功能。
+1. 在測試 HA 的 HACS 新增 [JK0526/HomeKnob-Bridge](https://github.com/JK0526/HomeKnob-Bridge) 自訂儲存庫，類型選「整合」，下載最新測試版本後重啟。手動安裝可將發布 ZIP 中的 `custom_components/homeknob` 放入 HA 設定目錄。
+2. 在旋鈕長按開啟「系統設定 → HA 配對」，於 HA 的發現卡片加入，或透過新增 HomeKnob Bridge 輸入裝置 IPv4。比對兩端六位數並確認。
+3. 於個別 HomeKnob 裝置按「設定」，新增、編輯、排序、啟停或刪除最多 12 頁，每頁可分別選擇實體。變更即時同步。
 
-完整操作與驗收順序寫在 HomeKnob 韌體的繁中 README。
+## 從 Stage 2 升級
+
+現有 Wi-Fi 設定可沿用。獨立版請重新配對。新舊整合在同一個 HA 時，首次配對會依設備 ID 從舊 `tab5_lvgl` 的 HomeKnob 設定項目匯入六頁綁定，請保留該舊設定項目直到遷移完成。原版 HomeTiles 設備及其設定不受遷移影響。
+
+本整合使用原始 HomeTiles Bridge 的 X25519 數字比對及加密 Link v1。保留原始 MIT 授權，見 [LICENSE](LICENSE)。

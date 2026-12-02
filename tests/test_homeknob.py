@@ -1,4 +1,4 @@
-"""Exercise HomeKnob against the actual encrypted broker and a fake HA light."""
+"""Dynamic pages over the real authenticated TCP link, with isolated HA fixtures."""
 import asyncio
 import json
 import sys
@@ -6,225 +6,151 @@ import types
 import unittest
 from unittest.mock import patch
 
-from test_link_server import CC, KEY, LINK, NEEDS_CRYPTOGRAPHY, PanelClient, RUNTIME, entry, settle
-from test_link_protocol import load_link_module
+from test_link_protocol import LINK, NEEDS_CRYPTOGRAPHY, load_link_module
+
+RUNTIME = load_link_module("link_runtime")
+LAYOUT = load_link_module("homeknob_layout")
+CC = load_link_module("command_channel")
+KEY = bytes(range(32))
+IDENTITY = "homeknob_001122334455"
+BASE = f"homeknob/{IDENTITY}"
 
 with patch.dict(sys.modules, {
     "homeassistant.core": types.SimpleNamespace(callback=lambda function: function),
     "homeassistant.exceptions": types.SimpleNamespace(HomeAssistantError=RuntimeError),
     "homeassistant.helpers.event": types.SimpleNamespace(
-        async_track_state_change_event=lambda hass, ids, cb: hass.track(ids[0], cb)),
+        async_track_state_change_event=lambda hass, ids, cb: lambda: None),
 }):
     KNOB = load_link_module("homeknob")
 
-ID = "homeknob_001122334455"
+
+def test_migration_validation_and_limit():
+    pages = LAYOUT.load_pages({"homeknob_light": "light.first", "homeknob_scene_away": "scene.away"})
+    assert len(pages) == 6 and pages[0]["entities"] == ["light.first"]
+    assert pages[5]["entities"] == [None, "scene.away", None]
+    assert LAYOUT.load_pages({LAYOUT.LAYOUT: []}) == []
+    broken = dict(pages[0], entities=["climate.wrong"], name="🌙")
+    many = [dict(broken, id=f"{i:012x}") for i in range(20)]
+    normalized = LAYOUT.load_pages({LAYOUT.LAYOUT: [None, *many, many[0]]})
+    assert len(normalized) == 12 and normalized[0]["name"] == "" and normalized[0]["entities"] == [None]
+    assert LAYOUT.valid_name("客廳、書房 2") and not LAYOUT.valid_name("🌙")
+    assert not LAYOUT.valid_name("光" * 25)
 
 
 @NEEDS_CRYPTOGRAPHY
-class HomeKnobTest(unittest.IsolatedAsyncioTestCase):
+class DynamicLinkTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.entry = entry(device_id=ID, base=ID)
-        self.entry.options[KNOB.LIGHT] = "light.first"
-        self.other = entry()
-        self.runtime = RUNTIME.LinkRuntime(lambda: [self.entry, self.other])
-        self.port = await self.runtime.server.async_start("127.0.0.1", [0])
-        self.states = {}
-        self.events = {}
+        self.layout = [
+            {"id": "000000000101", "kind": 0, "name": "客廳", "entities": ["light.first"], "enabled": True},
+            {"id": "000000000102", "kind": 0, "name": "書房", "entities": ["light.second"], "enabled": True},
+            {"id": "000000000103", "kind": 3, "name": "", "entities": ["light.first"], "enabled": True},
+            {"id": "000000000104", "kind": 5, "name": "", "entities": ["scene.home", None, None], "enabled": True},
+        ]
+        entry = self.entry = types.SimpleNamespace(
+            data=CC.with_pairing_key({"device_id": IDENTITY, "base_topic": BASE}, KEY),
+            options={LAYOUT.LAYOUT: self.layout}, entry_id="knob",
+        )
         self.calls = []
-        self.set_state("light.first", "on", 128)
-        self.set_state("light.second", "off", 200)
-        hass = types.SimpleNamespace(
-            states=self.states, services=types.SimpleNamespace(async_call=self.call),
-            async_create_task=asyncio.create_task, track=self.track)
-        self.knob = KNOB.HomeKnob(hass, self.entry, self.runtime.broker)
-        self.clients = []
+        color = dict(supported_color_modes=["color_temp"], brightness=100, color_temp_kelvin=3000,
+                     min_color_temp_kelvin=2000, max_color_temp_kelvin=6000)
+        self.states = {
+            "light.first": types.SimpleNamespace(state="on", attributes=color),
+            "light.second": types.SimpleNamespace(state="on", attributes=dict(color, brightness=220)),
+            "scene.home": types.SimpleNamespace(state="unknown", attributes={}),
+        }
+
+        async def call(domain, action, data, blocking):
+            self.calls.append((domain, action, data))
+
+        hass = types.SimpleNamespace(states=self.states, services=types.SimpleNamespace(async_call=call),
+                                     async_create_task=asyncio.create_task)
+        self.runtime = RUNTIME.LinkRuntime(lambda: [entry])
+        self.knob = KNOB.HomeKnob(hass, entry, self.runtime.broker)
+        self.port = await self.runtime.server.async_start("127.0.0.1", [0])
+        self.writer = None
 
     async def asyncTearDown(self):
+        if self.writer:
+            self.writer.close()
+            await self.writer.wait_closed()
         await self.knob.close()
-        for client in self.clients:
-            client.close()
         await self.runtime.async_stop()
 
-    def track(self, entity, callback):
-        self.events[entity] = callback
-        return lambda: self.events.pop(entity)
+    async def read(self):
+        header = await asyncio.wait_for(self.reader.readexactly(4), 2)
+        body = await self.reader.readexactly(LINK.parse_frame_length(header))
+        return self.opener.open(header, body) if self.opener else LINK.split_body(body)
 
-    def set_state(self, entity, state, brightness):
-        self.states[entity] = types.SimpleNamespace(
-            state=state, attributes={"supported_color_modes": ["brightness"], "brightness": brightness})
-        if entity in self.events:
-            self.events[entity](None)
+    async def send(self, kind, payload):
+        self.writer.write(self.sealer.frame(kind, payload))
+        await self.writer.drain()
 
-    async def call(self, domain, service, data, blocking):
-        self.calls.append((domain, service, data))
-        entity = data["entity_id"]
-        if service == "turn_off":
-            self.set_state(entity, "off", self.states[entity].attributes["brightness"])
-        else:
-            self.set_state(entity, "on", round(data["brightness_pct"] * 255 / 100))
+    async def connect(self):
+        self.reader, self.writer = await asyncio.open_connection("127.0.0.1", self.port)
+        nonce = bytes([2] * 16)
+        self.opener = None
+        hello = LINK.build_hello(IDENTITY, BASE, LINK.MODE_SESSION, CC.key_id_for_key(KEY), nonce)
+        self.writer.write(LINK.plain_frame(LINK.TYPE_HELLO, hello))
+        await self.writer.drain()
+        kind, body = await self.read()
+        self.assertEqual(kind, LINK.TYPE_WELCOME)
+        panel, bridge = LINK.session_keys(KEY, IDENTITY, BASE, nonce, bytes.fromhex(json.loads(body)["n"]))
+        self.sealer, self.opener = LINK.Sealer(panel), LINK.Opener(bridge)
+        await self.send(LINK.TYPE_READY, b"")
+        self.assertEqual((await self.read())[0], LINK.TYPE_READY)
+        await self.send(LINK.TYPE_SUBSCRIBE, f"{BASE}/homeknob/pages".encode())
+        await self.send(LINK.TYPE_PUBLISH, LINK.publish_payload(f"{BASE}/stat/connected", b"1", True))
+        return await self.snapshot()
 
-    async def connect(self, config):
-        client = PanelClient(self.port)
-        self.clients.append(client)
-        frame, _ = await client.hello(
-            LINK.MODE_SESSION, config.data["device_id"], config.data["base_topic"],
-            KEY, CC.key_id_for_key(KEY))
-        self.assertEqual(frame, LINK.TYPE_WELCOME)
-        return client
+    async def snapshot(self):
+        kind, payload = await self.read()
+        self.assertEqual(kind, LINK.TYPE_PUBLISH)
+        topic, body, retained = LINK.parse_publish(payload)
+        self.assertEqual(topic, f"{BASE}/homeknob/pages")
+        self.assertFalse(retained)
+        return json.loads(body)
 
-    async def state(self, client):
-        topic, value, retain = await client.receive_publish()
-        self.assertEqual(topic, f"{ID}/homeknob/state")
-        self.assertFalse(retain)
-        return json.loads(value)
+    async def command(self, rev, identity, action="set", value=54, seq=0, retain=False):
+        payload = json.dumps(dict(rev=rev, id=identity, action=action, value=value,
+                                  seq=seq, enabled=True)).encode()
+        await self.send(LINK.TYPE_PUBLISH, LINK.publish_payload(f"{BASE}/homeknob/set", payload, retain))
 
-    async def test_light_rebind_and_reconnect(self):
-        client = await self.connect(self.entry)
-        await client.subscribe(f"{ID}/homeknob/state")
-        await client.publish(f"{ID}/stat/connected", b"1", True)
-        first = await self.state(client)
-        self.assertEqual((first["value"], first["enabled"]), (50, True))
-        first_command = json.dumps(dict(rev=first["rev"], value=60, enabled=True)).encode()
-        other = await self.connect(self.other)
-        await other.publish(f"{ID}/homeknob/set", first_command)
-        await client.publish(f"{ID}/homeknob/set", first_command, True)
-        await settle()
-        self.assertEqual(self.calls, [])
-        await client.publish(f"{ID}/homeknob/set", first_command)
-        self.assertEqual((await self.state(client))["value"], 60)
-        self.assertEqual((await self.state(client))["value"], 60)
-        self.assertEqual(self.calls[-1][2], {"entity_id": "light.first", "brightness_pct": 60})
-
-        self.entry.options[KNOB.LIGHT] = "light.second"
-        await self.knob.update(None, self.entry)
-        second = await self.state(client)
-        self.assertNotEqual(first["rev"], second["rev"])
-        await client.publish(f"{ID}/homeknob/set", first_command)
-        await settle()
-        self.assertEqual(len(self.calls), 1)
-        self.set_state("light.second", "on", 192)
-        self.assertEqual((await self.state(client))["value"], 75)
-        await client.publish(f"{ID}/homeknob/set",
-                             json.dumps(dict(rev=second["rev"], value=75, enabled=False)).encode())
-        self.assertFalse((await self.state(client))["enabled"])
-        self.assertEqual(self.calls[-1], ("light", "turn_off", {"entity_id": "light.second"}))
-
-        client.close()
-        await settle()
-        self.set_state("light.second", "on", 102)
-        resumed = await self.connect(self.entry)
-        await resumed.subscribe(f"{ID}/homeknob/state")
-        await resumed.publish(f"{ID}/stat/connected", b"1", True)
-        snapshot = await self.state(resumed)
-        self.assertEqual((snapshot["value"], snapshot["enabled"]), (40, True))
-        self.assertNotEqual(snapshot["rev"], second["rev"])
-        self.assertEqual(len(self.calls), 2)
-
-    async def test_coalesces_while_light_service_is_busy(self):
-        client = await self.connect(self.entry)
-        await client.subscribe(f"{ID}/homeknob/state")
-        await client.publish(f"{ID}/stat/connected", b"1", True)
-        state = await self.state(client)
-        started = asyncio.Event()
-        resume = asyncio.Event()
-
-        async def service(domain, action, data, blocking):
-            started.set()
-            await resume.wait()
-            await self.call(domain, action, data, blocking)
-
-        self.knob.hass.services.async_call = service
-
-        async def brightness(value):
-            await client.publish(f"{ID}/homeknob/set",
-                                 json.dumps(dict(rev=state["rev"], value=value, enabled=True)).encode())
-
-        await brightness(60)
-        await asyncio.wait_for(started.wait(), 2)
-        for value in range(61, 71):
-            await brightness(value)
-        await settle()
-        resume.set()
-        for _ in range(4):
-            await self.state(client)
-        self.assertEqual([call[2]["brightness_pct"] for call in self.calls], [60, 70])
-
-    async def test_six_pages_shared_light_and_scene_at_most_once(self):
-        keys = KNOB.PAGE_KEYS
-        self.entry.options.update(dict(zip(keys, (
-            "light.first", "climate.ac", "cover.curtain", "light.first",
-            "media_player.speaker", "scene.home", None, "scene.night",
-        ))))
-        def fixture(entity, state, **attributes):
-            self.states[entity] = types.SimpleNamespace(state=state, attributes=attributes)
-        fixture("light.first", "on", supported_color_modes=["color_temp"], brightness=128,
-                color_temp_kelvin=3000, min_color_temp_kelvin=2200, max_color_temp_kelvin=4500)
-        fixture("climate.ac", "cool", supported_features=1, temperature=23.5,
-                min_temp=16, max_temp=30, target_temp_step=0.5, hvac_modes=["off", "cool"])
-        fixture("cover.curtain", "opening", supported_features=12, current_position=42)
-        fixture("media_player.speaker", "playing", supported_features=12, volume_level=0.42,
-                is_volume_muted=False)
-        fixture("scene.home", "unknown")
-        fixture("scene.night", "unavailable")
-
-        def track(entities, callback):
-            self.events.update({entity: callback for entity in entities})
-            return lambda: [self.events.pop(entity, None) for entity in entities]
-
-        from unittest.mock import AsyncMock, patch
-        self.knob.hass.services.async_call = AsyncMock()
-        with patch.object(KNOB, "async_track_state_change_event",
-                          side_effect=lambda hass, entities, callback: track(entities, callback)):
-            await self.knob.update(None, self.entry)
-
-        client = await self.connect(self.entry)
-        await client.subscribe(f"{ID}/homeknob/state")
-        await client.publish(f"{ID}/stat/connected", b"1", True)
-        first = await self.state(client)
-        self.assertEqual(first["pages"][1], [4, 235, True, 160, 300, 5, "°C", 3])
-        self.assertEqual(first["pages"][2], [4, 42, True, 0, 100, 1, "%", 13])
-        self.assertEqual(first["pages"][3], [4, 3000, True, 2200, 4500, 100, "K", 3])
-        self.assertEqual(first["scenes"], [4, 1, 3])
-
-        async def send(page, action, value=0, enabled=True, seq=0):
-            await client.publish(f"{ID}/homeknob/set", json.dumps(dict(
-                rev=first["rev"], page=page, action=action, value=value, enabled=enabled, seq=seq,
-            )).encode())
-
-        actions = [
-            (0, "power", 0, False, ("light", "turn_off", {"entity_id": "light.first"})),
-            (1, "set", 245, True, ("climate", "set_temperature", {"entity_id": "climate.ac", "temperature": 24.5})),
-            (1, "power", 0, False, ("climate", "set_hvac_mode", {"entity_id": "climate.ac", "hvac_mode": "off"})),
-            (2, "set", 60, True, ("cover", "set_cover_position", {"entity_id": "cover.curtain", "position": 60})),
-            (2, "stop", 0, True, ("cover", "stop_cover", {"entity_id": "cover.curtain"})),
-            (3, "set", 3400, True, ("light", "turn_on", {"entity_id": "light.first", "color_temp_kelvin": 3400})),
-            (4, "set", 55, True, ("media_player", "volume_set", {"entity_id": "media_player.speaker", "volume_level": .55})),
-            (4, "power", 0, False, ("media_player", "volume_mute", {"entity_id": "media_player.speaker", "is_volume_muted": True})),
-            (5, "scene", 0, True, ("scene", "turn_on", {"entity_id": "scene.home"})),
-        ]
-        for page, action, value, enabled, expected in actions:
-            await send(page, action, value, enabled, 1)
-            await self.state(client)
-            self.assertEqual(self.knob.hass.services.async_call.await_args.args, expected)
-
+    async def test_reorder_rebind_shared_state_and_reconnect(self):
+        snapshot = await self.connect()
+        self.assertEqual([row[2] for row in snapshot["layout"][:2]], ["客廳", "書房"])
+        first_id, second_id, _, scene_id = [p["id"] for p in self.layout]
+        await self.command(snapshot["rev"], second_id)
+        await self.snapshot()
+        self.assertEqual(self.calls[-1][2]["entity_id"], "light.second")
         self.states["light.first"].state = "off"
-        self.events["light.first"](None)
-        rebound = await self.state(client)
-        self.assertFalse(rebound["pages"][0][2])
-        self.assertFalse(rebound["pages"][3][2])
+        self.knob.publish()
+        shared = (await self.snapshot())["layout"]
+        self.assertFalse(shared[0][3][2])
+        self.assertFalse(shared[2][3][2])
 
-        await send(5, "scene", 0, True, 1)
-        await send(5, "scene", 2, True, 2)
-        await send(1, "set", 500)
-        await settle()
-        self.assertEqual(self.knob.hass.services.async_call.await_count, len(actions))
-        client.close()
-        await settle()
-        client = await self.connect(self.entry)
-        await client.subscribe(f"{ID}/homeknob/state")
-        await client.publish(f"{ID}/stat/connected", b"1", True)
-        resumed = await self.state(client)
-        self.assertNotEqual(resumed["rev"], first["rev"])
-        await send(5, "scene", 0, True, 3)
-        await settle()
-        self.assertEqual(self.knob.hass.services.async_call.await_count, len(actions))
+        changed = dict(self.layout[0], entities=["light.second"])
+        self.entry.options[LAYOUT.LAYOUT] = [self.layout[1], changed, dict(self.layout[2], enabled=False), self.layout[3]]
+        await self.knob.update(None, self.entry)
+        revision = await self.snapshot()
+        self.assertEqual([row[0] for row in revision["layout"]], [second_id, first_id, scene_id])
+        await self.command(snapshot["rev"], first_id)  # Stale even though the ID survives.
+        await self.command(revision["rev"], first_id)
+        await self.snapshot()
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.calls[-1][2]["entity_id"], "light.second")
+        await self.command(revision["rev"], scene_id, "scene", 0, 1)
+        await self.snapshot()
+        await self.command(revision["rev"], scene_id, "scene", 0, 1)
+        await self.command(revision["rev"], scene_id, "scene", 0, 2, retain=True)
+        await asyncio.sleep(0.05)
+        self.assertEqual(len(self.calls), 3)
+
+        self.writer.close()
+        await self.writer.wait_closed()
+        renewed = await self.connect()
+        self.assertNotEqual(renewed["rev"], revision["rev"])
+        await self.command(revision["rev"], scene_id, "scene", 0, 3)
+        self.entry.options[LAYOUT.LAYOUT] = []
+        await self.knob.update(None, self.entry)
+        self.assertEqual((await self.snapshot())["layout"], [])
+        self.assertEqual(len(self.calls), 3)

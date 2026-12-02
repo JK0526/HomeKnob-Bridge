@@ -10,7 +10,9 @@ import types
 import unittest
 from unittest import mock
 
-from test_view_navigation import ROOT
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / "custom_components/homeknob"
 
 try:
     from cryptography.hazmat.primitives import hashes

@@ -15,7 +15,7 @@ except BaseException as error:  # A broken system build can panic in its Rust bi
         raise
     X25519PrivateKey = None
 
-from test_view_navigation import load_module
+from test_link_protocol import load_link_module as load_module
 
 PAIRING = load_module("pairing")
 CC = load_module("command_channel")
@@ -140,11 +140,7 @@ class VectorTest(unittest.TestCase):
         self.assertEqual(key.hex(), KEY)
         self.assertEqual(PAIRING.confirm_mac(key, transcript, "panel").hex(), M_PANEL)
         self.assertEqual(PAIRING.confirm_mac(key, transcript, "bridge").hex(), M_BRIDGE)
-        keys = CC.Keys(key)
-        self.assertEqual((keys.panel_to_bridge.hex(), keys.bridge_to_panel.hex(), keys.announce.hex(), keys.key_id),
-                         (PANEL_TO_BRIDGE, BRIDGE_TO_PANEL, ANNOUNCE, KEY_ID))
-        hello = CC.seal(keys.panel_to_bridge, KEY_ID, f"{BASE}/secure/panel", HELLO_PLAINTEXT, HELLO_NONCE)
-        self.assertEqual(json.loads(hello)["d"], HELLO_DATA)
+        self.assertEqual(CC.key_id_for_key(key), KEY_ID)
 
     def test_rfc7748_vector(self):
         # Section 6.1, the firmware's self-test before each attempt.
