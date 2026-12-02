@@ -118,8 +118,8 @@
   },
   "options": {
     "step": {
-      "homeknob": {"title": "HomeKnob 控制實體配置", "description": "為這台旋鈕選擇可調光的燈具。", "data": {"homeknob_light": "燈光亮度"}},
-      "homeknob": {"title": "HomeKnob light binding", "description": "Select a dimmable light for this knob.", "data": {"homeknob_light": "Light brightness"}},
+      "homeknob": {"title": "HomeKnob 控制實體配置", "description": "設定這台旋鈕的控制實體。", "data": {"homeknob_light": "燈光亮度", "homeknob_ac": "冷氣控制", "homeknob_curtain": "窗簾控制", "homeknob_kelvin": "燈光色溫", "homeknob_volume": "音量控制", "homeknob_scene_home": "場景・回家", "homeknob_scene_away": "場景・離家", "homeknob_scene_night": "場景・晚安"}},
+      "homeknob": {"title": "HomeKnob 控制實體配置", "description": "設定這台旋鈕的控制實體。", "data": {"homeknob_light": "燈光亮度", "homeknob_ac": "冷氣控制", "homeknob_curtain": "窗簾控制", "homeknob_kelvin": "燈光色溫", "homeknob_volume": "音量控制", "homeknob_scene_home": "場景・回家", "homeknob_scene_away": "場景・離家", "homeknob_scene_night": "場景・晚安"}},
       "init": {
         "menu_options": {
           "panel": "Panel settings",
@@ -193,8 +193,8 @@
       }
     },
     "error": {
-      "homeknob_unsupported": "請選擇支援亮度調整的燈具。",
-      "homeknob_unsupported": "Select a light that supports dimming.",
+      "homeknob_unsupported": "請選擇支援該操作的實體。",
+      "homeknob_unsupported": "請選擇支援該操作的實體。",
       "invalid_scene_map": "Aliases must follow the pattern alias=entity_id (one per line).",
       "invalid_editable_entities": "Choose compatible Number, Select or Date/Time entities.",
       "pairing_nothing_selected": "Nothing changed. Tick the box to turn encryption off.",

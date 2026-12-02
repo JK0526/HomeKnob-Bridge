@@ -21,7 +21,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.network import get_url
 
-from .homeknob import KIND as HOMEKNOB, LIGHT as HOMEKNOB_LIGHT, base_for as homeknob_base, dimmable
+from .homeknob import KIND as HOMEKNOB, base_for as homeknob_base
+from .homeknob_controls import FIELDS as HOMEKNOB_FIELDS, capabilities
 from . import link_mqtt
 from .access_helpers import parse_access_codes
 from .advertise_host import advertised_host
@@ -879,19 +880,29 @@ class Tab5OptionsFlowHandler(config_entries.OptionsFlow):
   async def async_step_homeknob(self, user_input=None):
     errors = {}
     if user_input is not None:
-      entity_id = user_input.get(HOMEKNOB_LIGHT)
-      if not entity_id or (entity_id.startswith("light.") and dimmable(self.hass.states.get(entity_id))):
-        return self.async_create_entry(title="", data={HOMEKNOB_LIGHT: entity_id})
-      errors[HOMEKNOB_LIGHT] = "homeknob_unsupported"
-    current = self.config_entry.options.get(HOMEKNOB_LIGHT)
-    field = (vol.Optional(HOMEKNOB_LIGHT, description={"suggested_value": current})
-             if current else vol.Optional(HOMEKNOB_LIGHT))
-    return self.async_show_form(
-      step_id="homeknob",
-      data_schema=vol.Schema({field: selector.EntitySelector(
-        selector.EntitySelectorConfig(domain=["light"]))}),
-      errors=errors,
-    )
+      bindings = {}
+      for index, (key, domain) in enumerate(HOMEKNOB_FIELDS.items()):
+        entity_id = user_input.get(key)
+        if not entity_id:
+          continue
+        if not isinstance(entity_id, str) or not entity_id.startswith(f"{domain}."):
+          errors[key] = "homeknob_unsupported"
+          continue
+        state = self.hass.states.get(entity_id)
+        if index < 5 and state is not None and state.state not in ("unknown", "unavailable"):
+          supported = capabilities(index, state)
+          if not supported or not supported[4] & 7:
+            errors[key] = "homeknob_unsupported"
+        bindings[key] = entity_id
+      if not errors:
+        return self.async_create_entry(title="", data=bindings)
+    fields = {}
+    for key, domain in HOMEKNOB_FIELDS.items():
+      current = self.config_entry.options.get(key)
+      field = (vol.Optional(key, description={"suggested_value": current}) if current
+               else vol.Optional(key))
+      fields[field] = selector.EntitySelector(selector.EntitySelectorConfig(domain=[domain]))
+    return self.async_show_form(step_id="homeknob", data_schema=vol.Schema(fields), errors=errors)
 
   # ---- Section 1: Panel settings ----
 

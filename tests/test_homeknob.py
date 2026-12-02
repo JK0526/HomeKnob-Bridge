@@ -148,3 +148,83 @@ class HomeKnobTest(unittest.IsolatedAsyncioTestCase):
         for _ in range(4):
             await self.state(client)
         self.assertEqual([call[2]["brightness_pct"] for call in self.calls], [60, 70])
+
+    async def test_six_pages_shared_light_and_scene_at_most_once(self):
+        keys = KNOB.PAGE_KEYS
+        self.entry.options.update(dict(zip(keys, (
+            "light.first", "climate.ac", "cover.curtain", "light.first",
+            "media_player.speaker", "scene.home", None, "scene.night",
+        ))))
+        def fixture(entity, state, **attributes):
+            self.states[entity] = types.SimpleNamespace(state=state, attributes=attributes)
+        fixture("light.first", "on", supported_color_modes=["color_temp"], brightness=128,
+                color_temp_kelvin=3000, min_color_temp_kelvin=2200, max_color_temp_kelvin=4500)
+        fixture("climate.ac", "cool", supported_features=1, temperature=23.5,
+                min_temp=16, max_temp=30, target_temp_step=0.5, hvac_modes=["off", "cool"])
+        fixture("cover.curtain", "opening", supported_features=12, current_position=42)
+        fixture("media_player.speaker", "playing", supported_features=12, volume_level=0.42,
+                is_volume_muted=False)
+        fixture("scene.home", "unknown")
+        fixture("scene.night", "unavailable")
+
+        def track(entities, callback):
+            self.events.update({entity: callback for entity in entities})
+            return lambda: [self.events.pop(entity, None) for entity in entities]
+
+        from unittest.mock import AsyncMock, patch
+        self.knob.hass.services.async_call = AsyncMock()
+        with patch.object(KNOB, "async_track_state_change_event",
+                          side_effect=lambda hass, entities, callback: track(entities, callback)):
+            await self.knob.update(None, self.entry)
+
+        client = await self.connect(self.entry)
+        await client.subscribe(f"{ID}/homeknob/state")
+        await client.publish(f"{ID}/stat/connected", b"1", True)
+        first = await self.state(client)
+        self.assertEqual(first["pages"][1], [4, 235, True, 160, 300, 5, "°C", 3])
+        self.assertEqual(first["pages"][2], [4, 42, True, 0, 100, 1, "%", 13])
+        self.assertEqual(first["pages"][3], [4, 3000, True, 2200, 4500, 100, "K", 3])
+        self.assertEqual(first["scenes"], [4, 1, 3])
+
+        async def send(page, action, value=0, enabled=True, seq=0):
+            await client.publish(f"{ID}/homeknob/set", json.dumps(dict(
+                rev=first["rev"], page=page, action=action, value=value, enabled=enabled, seq=seq,
+            )).encode())
+
+        actions = [
+            (0, "power", 0, False, ("light", "turn_off", {"entity_id": "light.first"})),
+            (1, "set", 245, True, ("climate", "set_temperature", {"entity_id": "climate.ac", "temperature": 24.5})),
+            (1, "power", 0, False, ("climate", "set_hvac_mode", {"entity_id": "climate.ac", "hvac_mode": "off"})),
+            (2, "set", 60, True, ("cover", "set_cover_position", {"entity_id": "cover.curtain", "position": 60})),
+            (2, "stop", 0, True, ("cover", "stop_cover", {"entity_id": "cover.curtain"})),
+            (3, "set", 3400, True, ("light", "turn_on", {"entity_id": "light.first", "color_temp_kelvin": 3400})),
+            (4, "set", 55, True, ("media_player", "volume_set", {"entity_id": "media_player.speaker", "volume_level": .55})),
+            (4, "power", 0, False, ("media_player", "volume_mute", {"entity_id": "media_player.speaker", "is_volume_muted": True})),
+            (5, "scene", 0, True, ("scene", "turn_on", {"entity_id": "scene.home"})),
+        ]
+        for page, action, value, enabled, expected in actions:
+            await send(page, action, value, enabled, 1)
+            await self.state(client)
+            self.assertEqual(self.knob.hass.services.async_call.await_args.args, expected)
+
+        self.states["light.first"].state = "off"
+        self.events["light.first"](None)
+        rebound = await self.state(client)
+        self.assertFalse(rebound["pages"][0][2])
+        self.assertFalse(rebound["pages"][3][2])
+
+        await send(5, "scene", 0, True, 1)
+        await send(5, "scene", 2, True, 2)
+        await send(1, "set", 500)
+        await settle()
+        self.assertEqual(self.knob.hass.services.async_call.await_count, len(actions))
+        client.close()
+        await settle()
+        client = await self.connect(self.entry)
+        await client.subscribe(f"{ID}/homeknob/state")
+        await client.publish(f"{ID}/stat/connected", b"1", True)
+        resumed = await self.state(client)
+        self.assertNotEqual(resumed["rev"], first["rev"])
+        await send(5, "scene", 0, True, 3)
+        await settle()
+        self.assertEqual(self.knob.hass.services.async_call.await_count, len(actions))

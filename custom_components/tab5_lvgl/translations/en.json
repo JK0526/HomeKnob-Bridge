@@ -118,7 +118,7 @@
   },
   "options": {
     "step": {
-      "homeknob": {"title": "HomeKnob light binding", "description": "Select a dimmable light for this knob.", "data": {"homeknob_light": "Light brightness"}},
+      "homeknob": {"title": "HomeKnob bindings", "description": "Select entities for this knob.", "data": {"homeknob_light": "Light brightness", "homeknob_ac": "Air conditioning", "homeknob_curtain": "Cover", "homeknob_kelvin": "Color temperature", "homeknob_volume": "Volume", "homeknob_scene_home": "Scene · Home", "homeknob_scene_away": "Scene · Away", "homeknob_scene_night": "Scene · Good night"}},
       "init": {
         "menu_options": {
           "panel": "Panel settings",
@@ -192,7 +192,7 @@
       }
     },
     "error": {
-      "homeknob_unsupported": "Select a light that supports dimming.",
+      "homeknob_unsupported": "Choose an entity that supports this control.",
       "invalid_scene_map": "Aliases must follow the pattern alias=entity_id (one per line).",
       "invalid_editable_entities": "Choose compatible Number, Select or Date/Time entities.",
       "pairing_nothing_selected": "Nothing changed. Tick the box to turn encryption off.",

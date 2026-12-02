@@ -1,11 +1,11 @@
-# HomeKnob Stage 2A 測試版
+# HomeKnob Stage 2B 測試版
 
-本分支以 HomeTiles Bridge v0.9.8 為基準，整合網域仍為 `tab5_lvgl`。旨在搭配 HomeKnob `0.2.0-dev.1` 測試燈光亮度，不需 MQTT broker。
+支援 HomeKnob `0.2.0-dev.3`。Bridge `0.9.8-homeknob.2` 以 HomeTiles Bridge v0.9.8 為基礎，整合網域為 `tab5_lvgl`。
 
-1. 在隔離的 HA 測試實例中，將此分支的 `custom_components/tab5_lvgl` 複製到 HA 的 `custom_components` 後重啟測試 HA。
-2. 將旋鈕連至測試 HA 可到達的 2.4 GHz 網路。長按旋鈕開啟配對，在整合發現卡片新增裝置，或以直連 IP 新增。對照六位數並在兩端確認。
-3. 從該台 HomeKnob 的設定頁選擇支援亮度調整的光源。更換綁定後立即套用。五個其他 UI 頁面仍使用模擬資料。
+1. 在獨立測試 HA 的 HACS 新增自訂儲存庫 `JK0526/HomeKnob-Bridge`，類型選「整合」，下載 `v0.9.8-homeknob.2` 並重啟。也可將 ZIP 的 `custom_components/tab5_lvgl` 放進測試 HA 設定目錄。
+2. 旋鈕使用 Captive Portal 入網，在 HA 透過發現卡片或手動 IP 加入，核對兩端的六位數。
+3. 開啟個別 HomeKnob 的設定，綁定亮度、冷氣、窗簾、色溫、音量及三個場景。儲存後立即生效。
 
-此分支使用既有加密 Link v1，僅在驗證成功的工作階段接收該台旋鈕的亮度控制。Bridge 依設定項目決定服務的目標，旋鈕不傳送 HA 實體 ID。改綁或重新連線會產生新的設定版本，舊命令不會換目標執行。
+Bridge 依 HA 實體能力提供數值範圍、步階及支援操作。旋鈕使用既有加密 Link v1，僅控制該台的已綁定實體。重連會取得完整快照，舊命令與場景不補送。原有 HomeTiles 裝置沿用既有協定，Stage 2A 韌體仍可使用原亮度功能。
 
-完整燒錄、網路需求與驗收步驟請參見 HomeKnob 韌體的繁中 README。
+完整操作與驗收順序寫在 HomeKnob 韌體的繁中 README。
