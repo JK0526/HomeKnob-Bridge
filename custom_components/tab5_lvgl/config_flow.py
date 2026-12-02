@@ -21,6 +21,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.network import get_url
 
+from .homeknob import KIND as HOMEKNOB, LIGHT as HOMEKNOB_LIGHT, base_for as homeknob_base, dimmable
 from . import link_mqtt
 from .access_helpers import parse_access_codes
 from .advertise_host import advertised_host
@@ -631,6 +632,10 @@ class Tab5ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         values.update(existing.options or {})
         base = _entry_base_topic(existing)
         prefix = _normalise_topic(values.get(CONF_HA_PREFIX), DEFAULT_PREFIX)
+      knob_base = homeknob_base(self._discovered_device_id)
+      is_knob = bool(knob_base and self._discovered_model == "HomeKnob")
+      if is_knob:
+        base = knob_base
       self._close_link()
       pending = runtime.begin_setup(str(self._discovered_device_id), base, prefix)
       error = await _push_link_to_device(self.hass, self._discovered_host, runtime.port, base, prefix)
@@ -654,6 +659,8 @@ class Tab5ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if self._discovered_model:
           data[CONF_MANUFACTURER] = "HomeTiles"
           data[CONF_MODEL] = self._discovered_model
+        if is_knob:
+          data.update(device_kind=HOMEKNOB, manufacturer="HomeKnob")
         self._link_data = data
         return await self.async_step_link_wait()
     self._set_confirm_only()
@@ -861,10 +868,29 @@ class Tab5ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 class Tab5OptionsFlowHandler(config_entries.OptionsFlow):
 
   async def async_step_init(self, user_input: Dict[str, Any] | None = None):
+    if self.config_entry.data.get("device_kind") == HOMEKNOB:
+      return await self.async_step_homeknob(user_input)
     return self.async_show_menu(
       step_id="init",
       menu_options=["panel", "entities", "access_codes", "energy", "security"],
       description_placeholders={"security": _security_state(self.hass, self.config_entry)},
+    )
+
+  async def async_step_homeknob(self, user_input=None):
+    errors = {}
+    if user_input is not None:
+      entity_id = user_input.get(HOMEKNOB_LIGHT)
+      if not entity_id or (entity_id.startswith("light.") and dimmable(self.hass.states.get(entity_id))):
+        return self.async_create_entry(title="", data={HOMEKNOB_LIGHT: entity_id})
+      errors[HOMEKNOB_LIGHT] = "homeknob_unsupported"
+    current = self.config_entry.options.get(HOMEKNOB_LIGHT)
+    field = (vol.Optional(HOMEKNOB_LIGHT, description={"suggested_value": current})
+             if current else vol.Optional(HOMEKNOB_LIGHT))
+    return self.async_show_form(
+      step_id="homeknob",
+      data_schema=vol.Schema({field: selector.EntitySelector(
+        selector.EntitySelectorConfig(domain=["light"]))}),
+      errors=errors,
     )
 
   # ---- Section 1: Panel settings ----
@@ -962,7 +988,7 @@ class Tab5OptionsFlowHandler(config_entries.OptionsFlow):
           CONF_CALENDARS,
         )
         for entry in panel_entries(self.hass):
-          if entry.entry_id == self.config_entry.entry_id:
+          if entry.entry_id == self.config_entry.entry_id or entry.data.get("device_kind") == HOMEKNOB:
             continue
           other = dict(entry.data or {})
           for key in shared_keys:

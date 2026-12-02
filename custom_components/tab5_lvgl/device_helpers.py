@@ -27,9 +27,11 @@ def is_bridge_entry(entry: Any) -> bool:
   return isinstance(data, Mapping) and data.get(BRIDGE_ENTRY_KEY) is True
 
 
-def panel_entries(hass: Any) -> list:
-  """This integration's entries that are panels."""
-  return [entry for entry in hass.config_entries.async_entries(DOMAIN) if not is_bridge_entry(entry)]
+def panel_entries(hass: Any, *, include_homeknobs: bool = False) -> list:
+  """HomeTiles panel entries, optionally including HomeKnob link identities."""
+  return [entry for entry in hass.config_entries.async_entries(DOMAIN)
+          if not is_bridge_entry(entry)
+          and (include_homeknobs or entry.data.get("device_kind") != "homeknob")]
 
 
 def _merged_entry_data(entry: ConfigEntry) -> Dict[str, Any]:

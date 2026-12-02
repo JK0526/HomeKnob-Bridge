@@ -55,6 +55,13 @@ class LinkInfoTest(unittest.IsolatedAsyncioTestCase):
     self.assertNotIn("headers", kwargs)  # no login, no password
     self.assertIs(kwargs["allow_redirects"], False)
 
+  async def test_homeknob_mac_id_is_supported(self):
+    device_id = "homeknob_001122334455"
+    info, error = await self.info(InfoPanel(body=dict(
+        PANEL_INFO, device_id=device_id, model="HomeKnob", base_topic=device_id)))
+    self.assertIsNone(error)
+    self.assertEqual(info["device_id"], device_id)
+
   async def test_pair_not_pressed(self):
     self.assertEqual(await self.info(InfoPanel(body=dict(PANEL_INFO, pair=False))), (None, AUTH.ERROR_LINK_PRESS_PAIR))
 

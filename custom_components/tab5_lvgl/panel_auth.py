@@ -190,7 +190,7 @@ async def async_push_link(session: Any, host: str, form: Dict[str, str],
 
 # The panel's GET /api/link (firmware handleLinkInfo): what its mDNS record
 # says. The device id is the panel's MAC as 12 hex digits (buildDeviceId).
-_LINK_DEVICE_ID = re.compile(r"[0-9A-Fa-f]{12}\Z")
+_LINK_DEVICE_ID = re.compile(r"(?:[0-9A-Fa-f]{12}|homeknob_[0-9a-f]{12})\Z")
 _LINK_TEXT_FIELDS = {"name": 64, "model": 64, "firmware": 32, "base_topic": 64, "ha_prefix": 64}
 
 

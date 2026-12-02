@@ -118,6 +118,7 @@
   },
   "options": {
     "step": {
+      "homeknob": {"title": "HomeKnob light binding", "description": "Select a dimmable light for this knob.", "data": {"homeknob_light": "Light brightness"}},
       "init": {
         "menu_options": {
           "panel": "Panel settings",
@@ -191,6 +192,7 @@
       }
     },
     "error": {
+      "homeknob_unsupported": "Select a light that supports dimming.",
       "invalid_scene_map": "Aliases must follow the pattern alias=entity_id (one per line).",
       "invalid_editable_entities": "Choose compatible Number, Select or Date/Time entities.",
       "pairing_nothing_selected": "Nothing changed. Tick the box to turn encryption off.",

@@ -163,6 +163,16 @@ class LinkBroker:
     """A publish of a panel; False when the panel may not use this topic."""
     if self._sessions.get(session.device_id) is not session:
       return False
+    knob = session.device_id.startswith("homeknob_")
+    if knob and session.mode == MODE_SESSION:
+      if topic not in (f"{session.device_id}/stat/connected", f"{session.device_id}/homeknob/set"):
+        return False
+      if topic.endswith("/homeknob/set") and retain:
+        return False
+      if topic.endswith("/stat/connected") and (not retain or payload != b"1"):
+        return False
+    elif topic.startswith("homeknob_") and (not knob or not topic.startswith(f"{session.device_id}/")):
+      return False
     if session.mode == MODE_PAIR:
       allowed = topic == f"{session.base}/{PAIR_PANEL_LEAF}"
       retain = False
@@ -201,6 +211,11 @@ class LinkBroker:
 
   @staticmethod
   def _may_receive(session: PanelSession, topic: str) -> bool:
+    knob = session.device_id.startswith("homeknob_")
+    if knob and session.mode == MODE_SESSION:
+      return topic == f"{session.device_id}/homeknob/state"
+    if topic.startswith("homeknob_") and (not knob or not topic.startswith(f"{session.device_id}/")):
+      return False
     if session.mode == MODE_PAIR:
       return topic == f"{session.base}/{PAIR_BRIDGE_LEAF}"
     return any(topic.startswith(root) for root in _publish_roots(session))

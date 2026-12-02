@@ -208,6 +208,7 @@ from .climate_helpers import (
   build_climate_service_call,
   build_climate_state_payload,
 )
+from .homeknob import HomeKnob, KIND as HOMEKNOB, base_for as homeknob_base
 from .access_helpers import (
   ALARM_DOMAIN,
   COMMAND_WINDOW_S as ACCESS_COMMAND_WINDOW_S,
@@ -659,7 +660,7 @@ async def async_ensure_link_runtime(hass: HomeAssistant) -> LinkRuntime:
   runtime = domain_data.get(DATA_LINK)
   if runtime is not None:
     return runtime
-  runtime = LinkRuntime(lambda: panel_entries(hass))
+  runtime = LinkRuntime(lambda: panel_entries(hass, include_homeknobs=True))
   domain_data[DATA_LINK] = runtime
   await runtime.async_start()
   images = _create_image_service(hass, runtime)
@@ -1024,6 +1025,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
   if dev_info.get("model"):
     kwargs["model"] = dev_info["model"]
   device_reg.async_get_or_create(**kwargs)
+  if entry.data.get("device_kind") == HOMEKNOB:
+    runtime = hass.data[DOMAIN].get(DATA_LINK)
+    if (runtime is None or entry_transport(entry) != TRANSPORT_LINK
+        or entry.data.get(CONF_BASE_TOPIC) != homeknob_base(entry_device_id(entry))):
+      return False
+    knob = HomeKnob(hass, entry, runtime.broker)
+    hass.data[DOMAIN].setdefault("homeknobs", {})[entry.entry_id] = knob
+    entry.async_on_unload(entry.add_update_listener(knob.update))
+    return True
   for sensor_entry in panel_entries(hass):
     _cleanup_persisted_runtime_sensor_entities(hass, sensor_entry)
   # Der Entry-Titel wird sonst nur einmal bei der Ersterstellung gesetzt und
@@ -1629,6 +1639,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
       sources.detach()
       await sources.async_stop()
     return unloaded
+  if entry.data.get("device_kind") == HOMEKNOB:
+    knob = hass.data[DOMAIN].get("homeknobs", {}).pop(entry.entry_id, None)
+    if knob is not None:
+      await knob.close()
+    return True
   bridge: Tab5Bridge | None = hass.data[DOMAIN]["entries"].get(entry.entry_id)
   platforms = hass.data[DOMAIN].get("platforms", {}).get(entry.entry_id, PLATFORMS)
   unload_ok = await hass.config_entries.async_unload_platforms(entry, platforms)
