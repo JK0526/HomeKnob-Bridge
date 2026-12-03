@@ -171,7 +171,7 @@ class HomeKnob:
         action = data.get("action", "set")
         value, enabled = data.get("value"), data.get("enabled")
         if (type(value) is not int or type(enabled) is not bool
-                or action not in ("set", "power", "stop", "scene")):
+                or action not in ("set", "power", "stop", "scene", "playback")):
             return
         target = None
         sequence = 0
@@ -184,9 +184,10 @@ class HomeKnob:
             if target is None:
                 return
             self.last_scene[identity] = sequence
-        elif kind == 5 or (action == "stop" and kind != 2):
+        elif kind == 5 or (action == "stop" and kind != 2) or (action == "playback" and kind != 4):
             return
-        key = (identity, "power" if action == "power" and kind in (1, 4) else "value")
+        separate = action == "playback" or (action == "power" and kind in (1, 4))
+        key = (identity, action if separate else "value")
         self.pending[key] = (self.revision, action, value, enabled, target, sequence)
         if self.worker is None or self.worker.done():
             self.worker = self.hass.async_create_task(self._flush())

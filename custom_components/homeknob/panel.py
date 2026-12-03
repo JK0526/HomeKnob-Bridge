@@ -9,7 +9,7 @@ from homeassistant.components import panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 
 from .homeknob import DEVICE_FIELDS, HomeKnob, valid_device_settings
-from .homeknob_controls import capabilities
+from .homeknob_controls import ADJUST, POWER, STOP, PLAYBACK, capabilities
 from .homeknob_layout import DOMAINS, LAYOUT, MAX_NAME, MAX_PAGES, NAME_GLYPHS, load_pages
 
 
@@ -143,7 +143,7 @@ def save(hass, connection, msg):
                 continue
             state = hass.states.get(entity)
             caps = capabilities(kind, state) if state and kind != 5 else None
-            if state and (kind == 5 or caps and caps[4] & 7):
+            if state and (kind == 5 or caps and caps[4] & (ADJUST | POWER | STOP | PLAYBACK)):
                 continue
             previous_entities = previous.get("entities", [])
             if (previous.get("kind") == kind and index < len(previous_entities)

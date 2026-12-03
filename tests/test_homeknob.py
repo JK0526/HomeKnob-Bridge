@@ -216,3 +216,19 @@ class DynamicLinkTest(unittest.IsolatedAsyncioTestCase):
         await self.knob.update(None, self.entry)
         self.assertEqual((await self.snapshot())["layout"], [])
         self.assertEqual(len(self.calls), 3)
+
+
+def test_volume_uses_play_pause_and_keeps_wire_flags_compatible():
+    controls = load_link_module("homeknob_controls")
+    state = types.SimpleNamespace(state="playing", attributes={
+        "supported_features": 16384 | 1 | 4 | 8, "volume_level": 0.42, "is_volume_muted": True,
+    })
+    view = controls.page_state(4, "media_player.test", state)
+    assert view == [4, 42, False, 0, 100, 1, "%", 3, 48]
+    assert controls.service_for(4, "playback", 42, False, state) == ("media_player", "media_pause", {})
+    assert controls.service_for(4, "playback", 42, True, state) == ("media_player", "media_play", {})
+    assert controls.service_for(4, "power", 42, True, state) == (
+        "media_player", "volume_mute", {"is_volume_muted": False})
+    state.attributes["supported_features"] = 8
+    assert controls.page_state(4, "media_player.test", state)[-1] == 0
+    assert controls.service_for(4, "playback", 42, True, state) is None

@@ -10,7 +10,8 @@ FIELDS = {
 }
 PAGE_KEYS = tuple(FIELDS)
 OFFLINE, UNBOUND, UNSUPPORTED, UNAVAILABLE, READY = range(5)
-ADJUST, POWER, STOP, MOVING = 1, 2, 4, 8
+ADJUST, POWER, STOP, MOVING, PLAYBACK, PLAYING = 1, 2, 4, 8, 16, 32
+MEDIA_PAUSE, MEDIA_PLAY = 1, 16384
 
 
 def dimmable(state):
@@ -62,6 +63,10 @@ def capabilities(page, state):
         return lo, hi, max(1, min(step, hi - lo)), "K", ADJUST | POWER, numeric(attrs.get("color_temp_kelvin")), state.state == "on"
     if page == 4:
         flags = (ADJUST if features & 4 else 0) | (POWER if features & 8 else 0)
+        if features & (MEDIA_PAUSE | MEDIA_PLAY) == (MEDIA_PAUSE | MEDIA_PLAY):
+            flags |= PLAYBACK
+            if state.state in ("playing", "buffering"):
+                flags |= PLAYING
         muted = attrs.get("is_volume_muted") is True
         return 0, 100, 1, "%", flags, numeric(attrs.get("volume_level"), 100), not muted
     return None
@@ -83,12 +88,15 @@ def page_state(page, entity, state):
     if not available(state):
         return [UNAVAILABLE]
     caps = capabilities(page, state)
-    if not caps or not caps[4] & (ADJUST | POWER | STOP):
+    if not caps or not caps[4] & (ADJUST | POWER | STOP | PLAYBACK):
         return [UNSUPPORTED]
     lo, hi, step, unit, flags, value, enabled = caps
     if value is not None and not lo <= value <= hi:
         value = None
-    return [READY, value, enabled, lo, hi, step, unit, flags]
+    result = [READY, value, enabled, lo, hi, step, unit, flags & 15]
+    if page == 4:
+        result.append(flags & (PLAYBACK | PLAYING))
+    return result
 
 
 def service_for(page, action, value, enabled, state):
@@ -122,6 +130,8 @@ def service_for(page, action, value, enabled, state):
     if page == 2:
         return "cover", "set_cover_position", {"position": value}
     if page == 4:
+        if action == "playback":
+            return ("media_player", "media_play" if enabled else "media_pause", {}) if flags & PLAYBACK else None
         if action == "power":
             return "media_player", "volume_mute", {"is_volume_muted": not enabled}
         return "media_player", "volume_set", {"volume_level": value / 100}

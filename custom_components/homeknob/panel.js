@@ -8,9 +8,22 @@ const colors = ["#f2b600", "#35bdf2", "#32d399", "#ff923d", "#a98afa", "#28d5c1"
 class HomeKnobManager extends HTMLElement {
   set hass(value) {
     this.client = value;
+    this.updateMediaPreview();
     if (!this.shadowRoot) {
       this.attachShadow({mode: "open"});
       this.load();
+    }
+  }
+
+  updateMediaPreview() {
+    for (const icon of this.shadowRoot?.querySelectorAll(".media-icons") || []) {
+      const state = this.client.states?.[icon.dataset.entity];
+      const features = state?.attributes.supported_features || 0;
+      const playing = ["playing", "buffering"].includes(state?.state);
+      const playable = (features & 16385) === 16385;
+      const mute = (features & 8) !== 0;
+      icon.textContent = [playable ? (playing ? "Ⅱ" : "▶") : "",
+        mute ? (state.attributes.is_volume_muted ? "🔇" : "🔊") : ""].filter(Boolean).join("  ");
     }
   }
 
@@ -149,6 +162,7 @@ class HomeKnobManager extends HTMLElement {
       .dial span{font-size:7.73cqw;font-weight:700}
       .dial span:first-child{top:24%;color:var(--accent)}
       .dial .caption{top:66%;color:#a7a8b0}
+      .dial .media-icons{top:80.6%;color:var(--accent);font-size:4.2cqw}
       .dial b{top:50%;transform:translateY(-50%);font-size:23cqw}
       .dial.scene{box-shadow:none;background:radial-gradient(circle closest-side,black 0 94.85%,#42464f 94.85% 96.14%,black 96.14%)}
       .dial.scene::before{inset:7.511%;mask:radial-gradient(farthest-side,transparent 88.889%,black 89%)}
@@ -223,6 +237,11 @@ class HomeKnobManager extends HTMLElement {
       let slot = 0;
       const caption = add(dial, "span");
       caption.className = "caption";
+      const icons = page.kind === 4 ? add(dial, "span") : null;
+      if (icons) {
+        icons.className = "media-icons";
+        icons.setAttribute("aria-label", "播放及靜音狀態");
+      }
       const dots = add(dial, "div");
       dots.className = "dots";
       const fields = add(row, "div");
@@ -230,6 +249,10 @@ class HomeKnobManager extends HTMLElement {
         title.textContent = page.name || templates[page.kind];
         const item = page.actions?.[slot];
         const entity = item?.entity || page.entities?.[0];
+        if (icons) {
+          icons.dataset.entity = entity || "";
+          this.updateMediaPreview();
+        }
         const friendly = this.data.entities.find(e => e.id === entity)?.display;
         const fallback = ["客廳燈光", "冷房模式", "客廳窗簾", "暖白光", "客廳音響"];
         if (page.kind === 5) {
