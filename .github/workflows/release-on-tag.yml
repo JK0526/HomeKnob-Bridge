@@ -5,6 +5,8 @@ on:
     tags:
       - "v*"
       - "!v*-homeknob.*"
+      - "!v*-dev.*"
+
 
 permissions:
   contents: write

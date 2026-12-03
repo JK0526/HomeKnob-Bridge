@@ -8,7 +8,7 @@ import voluptuous as vol
 from homeassistant.components import panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 
-from .homeknob import HomeKnob
+from .homeknob import DEVICE_FIELDS, HomeKnob, valid_device_settings
 from .homeknob_controls import capabilities
 from .homeknob_layout import DOMAINS, LAYOUT, MAX_NAME, MAX_PAGES, NAME_GLYPHS, load_pages
 
@@ -97,6 +97,7 @@ def config(hass, connection, msg):
         pages = load_pages(knob.entry.options)
         devices.append(dict(id=knob.entry.entry_id, name=knob.entry.title,
                             online=knob.online, pages=pages, version=version(pages),
+                            device=getattr(knob, "device", None),
                             synced=knob.online and knob.layout == pages
                             and knob.applied_revision == knob.revision))
     entities = [{"id": state.entity_id, "name": state.name, "display": HomeKnob.display_name(state.name)}
@@ -154,6 +155,35 @@ def save(hass, connection, msg):
     connection.send_result(msg["id"], {"version": version(pages), "online": knob.online})
 
 
+@websocket_api.websocket_command({
+    vol.Required("type"): "homeknob/device_save",
+    vol.Required("device"): str,
+    vol.Required("revision"): int,
+    vol.Required("settings"): dict,
+    vol.Optional("schema_version"): object,
+})
+@websocket_api.require_admin
+def device_save(hass, connection, msg):
+    if not check_schema(connection, msg):
+        return
+    knob = hass.data["homeknob"]["entries"].get(msg["device"])
+    if knob is None or not knob.online or knob.device is None:
+        connection.send_error(msg["id"], "offline", "等待設備連線及回報設定。")
+        return
+    if msg["revision"] != knob.device["revision"]:
+        connection.send_error(msg["id"], "conflict", "設備設定已變更，請重新載入。")
+        return
+    values = msg["settings"]
+    if set(values) != set(DEVICE_FIELDS) or not valid_device_settings(values):
+        connection.send_error(msg["id"], "invalid_format", "請檢查亮度範圍及閒置時間順序。")
+        return
+    payload = json.dumps({**values, "revision": msg["revision"]}, separators=(",", ":")).encode()
+    if not knob.broker.publish(f"{knob.base}/homeknob/device_set", payload):
+        connection.send_error(msg["id"], "offline", "設備尚未訂閱設定。")
+        return
+    connection.send_result(msg["id"], {"revision": (msg["revision"] % 0xFFFFFFFF) + 1})
+
+
 async def register(hass):
     metadata = await hass.async_add_executor_job(panel_metadata)
     hass.data.setdefault("homeknob", {})["panel"] = metadata
@@ -165,6 +195,7 @@ async def register(hass):
     ])
     websocket_api.async_register_command(hass, config)
     websocket_api.async_register_command(hass, save)
+    websocket_api.async_register_command(hass, device_save)
     await panel_custom.async_register_panel(
         hass, "homeknob", f"homeknob-manager-{digest}", sidebar_title="HomeKnob",
         sidebar_icon="mdi:knob", module_url=url, require_admin=True,

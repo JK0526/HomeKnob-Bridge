@@ -18,6 +18,15 @@ from .homeknob_layout import NAME_GLYPHS, load_pages
 
 _LOGGER = logging.getLogger(__name__)
 KIND = "homeknob"
+DEVICE_FIELDS = ("normal", "standby", "dim_after", "off_after", "remember")
+
+
+def valid_device_settings(data):
+    normal, standby, dim, off, remember = (data.get(key) for key in DEVICE_FIELDS)
+    return (all(type(value) is int for value in (normal, standby, dim, off))
+            and 1 <= normal <= 100 and 0 <= standby <= normal
+            and 0 <= dim <= 3600 and 0 <= off <= 3600 and (not dim or not off or dim < off)
+            and type(remember) is bool)
 
 
 def base_for(device_id):
@@ -35,6 +44,7 @@ class HomeKnob:
         self.revision = ""
         self.applied_revision = ""
         self.online = False
+        self.device = None
         self.lock = asyncio.Lock()
         self.pending = {}
         self.last_scene = {}
@@ -45,6 +55,7 @@ class HomeKnob:
             broker.subscribe(f"{self.base}/stat/connected", self._connected),
             broker.subscribe(f"{self.base}/homeknob/set", self._command),
             broker.subscribe(f"{self.base}/homeknob/applied", self._applied),
+            broker.subscribe(f"{self.base}/homeknob/device", self._device_report),
         ]
         self._bind()
 
@@ -77,8 +88,27 @@ class HomeKnob:
         if self.online and not retained and payload == self.revision.encode():
             self.applied_revision = self.revision
 
+    def _device_report(self, topic, payload, retained):
+        if not self.online or retained or len(payload) > 512:
+            return
+        try:
+            data = json.loads(payload)
+        except (UnicodeError, ValueError):
+            return
+        if not isinstance(data, dict) or not valid_device_settings(data):
+            return
+        revision = data.get("revision")
+        if type(revision) is not int or not 1 <= revision <= 0xFFFFFFFF:
+            return
+        self.device = {key: data[key] for key in (*DEVICE_FIELDS, "revision")}
+        for key in ("firmware", "ip", "rssi", "uptime", "heap", "psram", "flash", "app"):
+            value = data.get(key)
+            if type(value) is int or isinstance(value, str) and len(value) <= 40:
+                self.device[key] = value
+
     def _connected(self, topic, payload, retained):
         self.online = payload == b"1"
+        self.device = None
         self._reset()
         if self.online:
             self.publish()

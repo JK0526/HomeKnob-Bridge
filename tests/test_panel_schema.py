@@ -60,3 +60,31 @@ def test_legacy_client_cannot_overwrite_actions():
     ]})
     assert replies[-1][1] == "invalid_format"
     assert len(updates) == 1
+
+
+def test_device_settings_require_current_revision_and_authenticated_subscriber():
+    sent = []
+    replies = []
+    settings = dict(normal=80, standby=10, dim_after=30, off_after=60, remember=True)
+    knob = SimpleNamespace(
+        online=True, device={**settings, "revision": 2}, base="homeknob/test",
+        broker=SimpleNamespace(publish=lambda *args: sent.append(args) or 1),
+    )
+    hass = SimpleNamespace(data={"homeknob": {"entries": {"knob": knob}}})
+    connection = SimpleNamespace(user=SimpleNamespace(is_admin=True),
+                                 send_result=lambda *args: replies.append(args),
+                                 send_error=lambda *args: replies.append(args))
+    msg = dict(id=1, device="knob", schema_version=panel.SCHEMA_VERSION, revision=1, settings=settings)
+    panel.device_save(hass, connection, msg)
+    assert replies[-1][1] == "conflict"
+    msg["revision"] = 2
+    panel.device_save(hass, connection, {**msg, "settings": {**settings, "standby": 81}})
+    assert replies[-1][1] == "invalid_format"
+    assert not sent
+    panel.device_save(hass, connection, msg)
+    assert sent[-1][0] == "homeknob/test/homeknob/device_set"
+    assert replies[-1][1] == {"revision": 3}
+    knob.online = False
+    panel.device_save(hass, connection, msg)
+    assert replies[-1][1] == "offline"
+    assert len(sent) == 1

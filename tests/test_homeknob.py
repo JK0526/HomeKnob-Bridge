@@ -143,6 +143,25 @@ class DynamicLinkTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls[1][:2], ("scene", "turn_on"))
         self.assertEqual(len(self.calls), 2)
 
+    async def test_device_settings_travel_on_authenticated_connection(self):
+        await self.connect()
+        leaf = f"{BASE}/homeknob/device_set"
+        await self.send(LINK.TYPE_SUBSCRIBE, leaf.encode())
+        report = dict(revision=3, normal=80, standby=10, dim_after=30,
+                      off_after=60, remember=True, firmware="0.4.0-dev.1", heap=50000)
+        await self.send(LINK.TYPE_PUBLISH, LINK.publish_payload(
+            f"{BASE}/homeknob/device", json.dumps(report).encode(), False))
+        await self.send(LINK.TYPE_PING, b"")
+        self.assertEqual((await self.read())[0], LINK.TYPE_PONG)
+        self.assertEqual(self.knob.device, report)
+        self.assertFalse(KNOB.valid_device_settings({**report, "dim_after": 90}))
+        self.assertTrue(KNOB.valid_device_settings({**report, "dim_after": 0}))
+        payload = json.dumps({**report, "normal": 75}).encode()
+        self.assertEqual(self.runtime.broker.publish(leaf, payload), 1)
+        kind, message = await self.read()
+        self.assertEqual(kind, LINK.TYPE_PUBLISH)
+        self.assertEqual(LINK.parse_publish(message), (leaf, payload, False))
+
     async def test_caption_and_authenticated_layout_receipt(self):
         self.states["light.first"].name = "客廳主燈"
         self.entry.options[LAYOUT.LAYOUT][1]["caption"] = "自訂下排"

@@ -51,6 +51,86 @@ class HomeKnobManager extends HTMLElement {
     }
   }
 
+  renderDevice(body, add, button) {
+    const device = this.device.device;
+    const refresh = async () => {
+      this.data = await this.getConfig();
+      this.device = this.data.devices.find(item => item.id === this.device.id) || this.device;
+      return this.device.device;
+    };
+    const result = add(body, "p");
+    result.setAttribute("role", "status");
+    button(body, "重新讀取", async () => {
+      try { await refresh(); this.render(); }
+      catch (error) { result.textContent = error.message; }
+    });
+    if (!device) {
+      result.textContent = "等待設備連線及回報設定。";
+      return;
+    }
+    const inputs = {};
+    const settings = [
+      ["normal", "正常亮度 (%)", 1, 100],
+      ["standby", "待機亮度 (%)", 0, 100],
+      ["dim_after", "自動降亮度秒數（0 停用）", 0, 3600],
+      ["off_after", "自動關閉螢幕秒數（0 停用）", 0, 3600],
+    ];
+    for (const [key, label, min, max] of settings) {
+      const input = add(add(body, "label", label), "input");
+      input.type = "number";
+      input.min = min; input.max = max; input.step = 1;
+      input.value = device[key];
+      inputs[key] = input;
+    }
+    const remember = add(add(body, "label", "記憶上次使用頁面"), "input");
+    remember.type = "checkbox";
+    remember.checked = device.remember;
+    button(body, "儲存設備設定", async event => {
+      const trigger = event.currentTarget;
+      if (Object.values(inputs).some(input => !input.value || !input.checkValidity())) {
+        result.textContent = "請輸入有效的亮度與時間。";
+        return;
+      }
+      const values = Object.fromEntries(Object.entries(inputs).map(([key,input]) => [key, input.valueAsNumber]));
+      values.remember = remember.checked;
+      trigger.disabled = true;
+      try {
+        const reply = await this.client.callWS({type:"homeknob/device_save", device:this.device.id,
+          schema_version:schemaVersion, revision:device.revision, settings:values});
+        result.textContent = "等待旋鈕確認";
+        for (let attempt = 0; attempt < 12 && result.isConnected; ++attempt) {
+          await new Promise(resolve => setTimeout(resolve, 350));
+          const observed = await refresh();
+          if (!observed || observed.revision === device.revision) continue;
+          if (observed.revision !== reply.revision ||
+              Object.entries(values).some(([key,value]) => observed[key] !== value)) {
+            result.textContent = "設備設定已變更，請重新讀取。";
+            return;
+          }
+          this.render();
+          this.shadowRoot.querySelector("#result").textContent = "旋鈕已套用並保存設備設定";
+          return;
+        }
+        result.textContent = "尚未收到旋鈕確認，請重新讀取。";
+      } catch (error) {
+        if (error.code === "schema_mismatch") this.showError(error);
+        else result.textContent = error.message;
+      } finally {
+        trigger.disabled = false;
+      }
+    });
+    add(body, "h2", "診斷資訊");
+    const list = add(body, "dl");
+    for (const [key, label, unit] of [
+      ["firmware","韌體版本",""], ["ip","IP 位址",""], ["rssi","Wi-Fi RSSI"," dBm"],
+      ["uptime","運行時間"," 秒"], ["heap","可用 Heap"," bytes"], ["psram","可用 PSRAM"," bytes"],
+      ["flash","Flash 容量"," bytes"], ["app","韌體占用"," bytes"],
+    ]) {
+      add(list,"dt",label);
+      add(list,"dd",device[key] == null ? "—" : String(device[key]) + unit);
+    }
+  }
+
   render() {
     const root = this.shadowRoot;
     root.innerHTML = `<style>
@@ -124,6 +204,13 @@ class HomeKnobManager extends HTMLElement {
       this.render();
     });
     const redraw = () => { this.dirty = true; this.render(); };
+    const tabs = add(body, "nav");
+    button(tabs, "控制頁面", () => { this.deviceTab = false; this.render(); }, !this.deviceTab);
+    button(tabs, "設備設定", () => { this.deviceTab = true; this.render(); }, this.deviceTab);
+    if (this.deviceTab) {
+      this.renderDevice(body, add, button);
+      return;
+    }
     this.pages.forEach((page, index) => {
       const row = add(body, "article");
       const dial = add(row, "div");
