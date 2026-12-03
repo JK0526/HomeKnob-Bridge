@@ -124,7 +124,15 @@ class HomeKnob:
             state = next((s for entity in entities if entity and (s := self.hass.states.get(entity))), None)
             caption = page.get("caption") or (getattr(state, "name", "") if state else "")
             caption = "".join(ch if ch in NAME_GLYPHS else "?" for ch in caption[:24])
-            layout.append([identity, kind, page["name"], data, caption])
+            row = [identity, kind, page["name"], data, caption]
+            if kind == 5:
+                aliases = page.get("scene_names", ["", "", ""])
+                names = [getattr(self.hass.states.get(entity), "name", "") if entity else ""
+                         for entity in entities]
+                clean = lambda name: "".join(ch if ch in NAME_GLYPHS else "?" for ch in name[:24])
+                row.extend([[clean(alias or name) for alias, name in zip(aliases, names)],
+                            [clean(name) for name in names]])
+            layout.append(row)
 
         self.broker.publish(f"{self.base}/homeknob/pages", json.dumps(
             {"rev": self.revision, "layout": layout}, ensure_ascii=False, separators=(",", ":")

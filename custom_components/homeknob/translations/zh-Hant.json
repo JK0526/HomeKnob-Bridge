@@ -35,57 +35,5 @@
       "link_wait": "等待旋鈕連線…",
       "link_finish": "等待兩端確認…"
     }
-  },
-  "options": {
-    "step": {
-      "homeknob": {
-        "title": "HomeKnob 頁面管理",
-        "description": "最多 12 頁。設定儲存後會立即同步至旋鈕。",
-        "menu_options": {
-          "homeknob_add": "新增頁面",
-          "homeknob_edit": "修改、排序或停用頁面",
-          "homeknob_remove": "刪除頁面"
-        }
-      },
-      "homeknob_add": {
-        "title": "新增頁面",
-        "data": {
-          "kind": "控制類型"
-        }
-      },
-      "homeknob_edit": {
-        "title": "選擇要編輯的頁面",
-        "data": {
-          "page": "頁面"
-        }
-      },
-      "homeknob_remove": {
-        "title": "刪除頁面",
-        "data": {
-          "page": "要刪除的頁面"
-        }
-      },
-      "homeknob_page": {
-        "title": "頁面設定",
-        "description": "可留空名稱以沿用模板標題。",
-        "data": {
-          "name": "顯示名稱",
-          "enabled": "啟用",
-          "position": "排序位置",
-          "entity": "控制實體",
-          "scene_home": "場景・回家",
-          "scene_away": "場景・離家",
-          "scene_night": "場景・晚安"
-        }
-      }
-    },
-    "error": {
-      "homeknob_unsupported": "請選擇支援該操作的實體。",
-      "homeknob_name": "請輸入 24 字以內的常用繁體中文、英數或標點。"
-    },
-    "abort": {
-      "homeknob_limit": "已達 12 頁上限。",
-      "homeknob_stale": "設定已變更，請重新開啟表單。"
-    }
   }
 }

@@ -54,6 +54,9 @@ def load_pages(options):
                          for i in range(count)],
         })
         ids.add(identity)
+        aliases = page.get("scene_names", [])
+        if kind == 5 and isinstance(aliases, (list, tuple)) and len(aliases) == 3:
+            pages[-1]["scene_names"] = [name if valid_name(name) else "" for name in aliases]
         if len(pages) == MAX_PAGES:
             break
     return pages

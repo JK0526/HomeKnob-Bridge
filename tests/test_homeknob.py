@@ -115,6 +115,17 @@ class DynamicLinkTest(unittest.IsolatedAsyncioTestCase):
                                   seq=seq, enabled=True)).encode()
         await self.send(LINK.TYPE_PUBLISH, LINK.publish_payload(f"{BASE}/homeknob/set", payload, retain))
 
+    async def test_scene_slots_publish_independent_names(self):
+        scene = self.entry.options[LAYOUT.LAYOUT][3]
+        scene["entities"][1] = "scene.away"
+        scene["scene_names"] = ["返家", "", ""]
+        self.states["scene.home"].name = "回家燈光"
+        self.states["scene.away"] = types.SimpleNamespace(state="unknown", name="離家關燈")
+        await self.knob.update(None, self.entry)
+        row = (await self.connect())["layout"][3]
+        self.assertEqual(row[5], ["返家", "離家關燈", ""])
+        self.assertEqual(row[6], ["回家燈光", "離家關燈", ""])
+
     async def test_caption_and_authenticated_layout_receipt(self):
         self.states["light.first"].name = "客廳主燈"
         self.entry.options[LAYOUT.LAYOUT][1]["caption"] = "自訂下排"

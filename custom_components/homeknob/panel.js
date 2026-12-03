@@ -1,6 +1,6 @@
 const templates = ["燈光亮度", "冷氣控制", "窗簾控制", "燈光色溫", "音量控制", "場景控制"];
 const domains = ["light", "climate", "cover", "light", "media_player", "scene"];
-const colors = ["#edb600", "#35bdf4", "#34d399", "#ff9646", "#a788fa", "#28cdbb"];
+const colors = ["#f2b600", "#35bdf2", "#32d399", "#ff923d", "#a98afa", "#28d5c1"];
 class HomeKnobManager extends HTMLElement {
   set hass(value) {
     this.client = value;
@@ -27,12 +27,22 @@ class HomeKnobManager extends HTMLElement {
     root.innerHTML = `<style>
       :host{display:block;color:var(--primary-text-color);padding:1rem}
       main{max-width:850px;margin:auto} header{display:flex;gap:1rem;align-items:center;flex-wrap:wrap}
-      article{display:grid;grid-template-columns:104px minmax(0,1fr);gap:1rem;padding:1rem;margin:1rem 0;border:1px solid var(--divider-color);border-radius:14px;background:var(--card-background-color)}
+      article{display:grid;grid-template-columns:minmax(145px, 24%) minmax(0,1fr);gap:1rem;padding:1rem;margin:1rem 0;border:1px solid var(--divider-color);border-radius:14px;background:var(--card-background-color)}
       label{display:grid;gap:.25rem;margin-bottom:.5rem} button,input,select{font:inherit;color:inherit;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:.55rem;max-width:100%}
       button{cursor:pointer;margin:.2rem} button:disabled{opacity:.5;cursor:default}
-      .dial{height:94px;border:4px solid var(--accent);border-bottom-color:#222;border-radius:50%;display:flex;flex-direction:column;justify-content:center;text-align:center;background:#000;color:white;min-width:0}
-      .dial span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0 9px;font-size:.7rem} .dial span:first-child{color:var(--accent)} .dial b{font-size:1.5rem}
-      @media(max-width:480px){article{grid-template-columns:1fr}.dial{width:94px}}
+      .dial{container-type:inline-size;position:relative;width:100%;max-width:250px;aspect-ratio:1;
+        background:black;color:white;border-radius:50%;box-shadow:inset 0 0 0 2px #42464f;text-align:center}
+      .dial::before{content:"";position:absolute;inset:7.5%;border-radius:50%;
+        background:conic-gradient(from 225deg,var(--accent) 0 var(--progress),#252a33 var(--progress) 270deg,transparent 270deg);
+        mask:radial-gradient(farthest-side,transparent 88%,black 89%)}
+      .dial span,.dial b{position:absolute;left:18%;right:18%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.1}
+      .dial span{font-size:7.73cqw;font-weight:700}
+      .dial span:first-child{top:24%;color:var(--accent)}
+      .dial span:last-child{top:66%;color:#a7a8b0}
+      .dial b{top:50%;transform:translateY(-50%);font-size:23cqw}
+      .dial.scene b{font-size:9cqw}
+      @media(max-width:480px){article{grid-template-columns:1fr}.dial{width:min(65%,220px);margin:auto}}
+
     </style><main><header><h1>HomeKnob</h1><span id="status"></span></header><section id="body"></section><p role="status" id="result"></p></main>`;
     const body = root.querySelector("#body");
     const add = (parent, tag, text = "") => {
@@ -74,16 +84,23 @@ class HomeKnobManager extends HTMLElement {
       dial.className = "dial";
       dial.style.setProperty("--accent", colors[page.kind]);
       const title = add(dial, "span");
-      add(dial, "b", ["75%", "26°", "50%", "3000K", "35%", "回家"][page.kind]);
+      const value = add(dial, "b", ["75%", "26°", "50%", "3000K", "35%", "回家"][page.kind]);
+      dial.style.setProperty("--progress", [202.5, 162, 135, 72, 94.5, 243][page.kind] + "deg");
+      dial.classList.toggle("scene", page.kind === 5);
+      let slot = 0;
       const caption = add(dial, "span");
       const fields = add(row, "div");
       const preview = () => {
         title.textContent = page.name || templates[page.kind];
-        caption.textContent = page.caption || this.data.entities.find(e => page.entities.includes(e.id))?.name || "";
+        const friendly = this.data.entities.find(e => e.id === page.entities[slot])?.name;
+        const fallback = ["客廳燈光", "冷房模式", "客廳窗簾", "暖白光", "客廳音響", "按壓執行"];
+        caption.textContent = (page.kind === 5 ? friendly : "") || page.caption || friendly || fallback[page.kind];
+        if (page.kind === 5) value.textContent = page.scene_names?.[slot] || friendly || ["回家", "離家", "晚安"][slot];
       };
       select(fields, "控制類型", templates.map((s, i) => [i, s]), page.kind, value => {
         page.kind = Number(value);
         page.entities = Array(page.kind === 5 ? 3 : 1).fill(null);
+        delete page.scene_names;
         redraw();
       });
       for (const [key, label] of [["name", "上排標題"], ["caption", "下排名稱"]]) {
@@ -91,6 +108,23 @@ class HomeKnobManager extends HTMLElement {
         input.value = page[key] || "";
         input.maxLength = 24;
         input.oninput = () => { page[key] = input.value; this.dirty = true; preview(); };
+      }
+      if (page.kind === 5) {
+        select(fields, "預覽場景", ["回家", "離家", "晚安"].map((name, i) => [i, name]), 0, value => {
+          slot = Number(value);
+          preview();
+        });
+        ["回家", "離家", "晚安"].forEach((name, i) => {
+          const input = add(add(fields, "label", name + "顯示名稱"), "input");
+          input.maxLength = 24;
+          input.value = page.scene_names?.[i] || "";
+          input.oninput = () => {
+            page.scene_names ??= ["", "", ""];
+            page.scene_names[i] = input.value;
+            this.dirty = true;
+            preview();
+          };
+        });
       }
       page.entities.forEach((entity, slot) => {
         const options = this.data.entities.filter(e => e.id.startsWith(domains[page.kind] + "."));

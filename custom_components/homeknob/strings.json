@@ -35,57 +35,5 @@
       "link_wait": "Waiting for the knob…",
       "link_finish": "Waiting for both confirmations…"
     }
-  },
-  "options": {
-    "step": {
-      "homeknob": {
-        "title": "Manage HomeKnob pages",
-        "description": "Up to 12 pages. Saved changes sync automatically.",
-        "menu_options": {
-          "homeknob_add": "Add page",
-          "homeknob_edit": "Edit, reorder or disable page",
-          "homeknob_remove": "Remove page"
-        }
-      },
-      "homeknob_add": {
-        "title": "Add page",
-        "data": {
-          "kind": "Control type"
-        }
-      },
-      "homeknob_edit": {
-        "title": "Select a page to edit",
-        "data": {
-          "page": "Page"
-        }
-      },
-      "homeknob_remove": {
-        "title": "Remove page",
-        "data": {
-          "page": "Page to remove"
-        }
-      },
-      "homeknob_page": {
-        "title": "Page settings",
-        "description": "Leave the name blank to use the template title.",
-        "data": {
-          "name": "Display name",
-          "enabled": "Enabled",
-          "position": "Position",
-          "entity": "Entity",
-          "scene_home": "Scene · Home",
-          "scene_away": "Scene · Away",
-          "scene_night": "Scene · Good night"
-        }
-      }
-    },
-    "error": {
-      "homeknob_unsupported": "Choose an entity that supports this control.",
-      "homeknob_name": "Use up to 24 supported Traditional Chinese, ASCII or punctuation characters."
-    },
-    "abort": {
-      "homeknob_limit": "The 12-page limit has been reached.",
-      "homeknob_stale": "Page settings changed. Reopen the form and try again."
-    }
   }
 }

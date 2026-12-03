@@ -1,12 +1,12 @@
 # HomeKnob Bridge
 
-HomeKnob Bridge `0.9.8-homeknob.5` 搭配 HomeKnob 韌體 `0.3.0-dev.3`。整合網域為 `homeknob`，安裝目錄為 `custom_components/homeknob`，使用 `_homeknob._tcp.local.` 發現設備，直連 TCP 埠為 8240–8247。可與原版 HomeTiles Bridge 同時運行。
+HomeKnob Bridge `0.9.8-homeknob.6` 搭配 HomeKnob 韌體 `0.3.0-dev.4`。整合網域為 `homeknob`，安裝目錄為 `custom_components/homeknob`，使用 `_homeknob._tcp.local.` 發現設備，直連 TCP 埠為 8240–8247。可與原版 HomeTiles Bridge 同時運行。
 
 ## 安裝
 
 1. 在測試 HA 的 HACS 新增 [JK0526/HomeKnob-Bridge](https://github.com/JK0526/HomeKnob-Bridge) 自訂儲存庫，類型選「整合」，下載最新測試版本後重啟。手動安裝可將發布 ZIP 中的 `custom_components/homeknob` 放入 HA 設定目錄。
 2. 在旋鈕長按開啟「系統設定 → HA 配對」，於 HA 的發現卡片加入，或透過新增 HomeKnob Bridge 輸入裝置 IPv4。比對兩端六位數並確認。
-3. 於個別 HomeKnob 裝置按「設定」，新增、編輯、排序、啟停或刪除最多 12 頁，每頁可分別選擇實體。變更即時同步。
+3. 從 HA 側邊欄開啟 HomeKnob 管理面板，新增、編輯、排序、啟停或刪除最多 12 頁，每頁可分別選擇實體。變更即時同步。
 
 ## 從 Stage 2 升級
 
@@ -16,4 +16,8 @@ HomeKnob Bridge `0.9.8-homeknob.5` 搭配 HomeKnob 韌體 `0.3.0-dev.3`。整合
 
 ## 管理面板
 
-管理員登入後可從側邊欄開啟 HomeKnob，選擇設備、調整頁面並批次儲存。韌體回報已套用後會顯示同步成功。原設定選項可繼續使用。圓形預覽數值為模板示意。
+管理員登入後可從側邊欄開啟 HomeKnob，選擇設備、調整頁面並批次儲存。韌體回報已套用後會顯示同步成功。管理面板是唯一的頁面設定入口，舊頁面設定自動沿用。圓形預覽數值為模板示意。
+
+場景頁可分別設定三個場景的顯示名稱，留空時採用對應 HA 實體的友善名稱。
+
+HA 2026.3 以上從整合的 `brand/` 載入品牌圖示。舊版 HACS 清單可能仍顯示預設圖示。HACS 維護者確認此問題已在 HA 2026.11 的 Marketplace 修正，見 [HACS #5171](https://github.com/hacs/integration/issues/5171)。
