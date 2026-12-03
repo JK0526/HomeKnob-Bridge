@@ -163,7 +163,7 @@ class LinkBroker:
     elif topic == f"{session.base}/{CONNECTED_LEAF}":
       allowed = retain and payload == b"1"
     else:
-      allowed = topic == f"{session.base}/homeknob/set" and not retain
+      allowed = topic in (f"{session.base}/homeknob/set", f"{session.base}/homeknob/applied") and not retain
     if not allowed:
       if self._log_due(f"publish:{session.device_id}"):
         _LOGGER.warning("HomeTiles link: panel %s may not publish %s; dropped", session.device_id, topic)

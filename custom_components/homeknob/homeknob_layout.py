@@ -25,7 +25,7 @@ def _entity(value, domain):
 def load_pages(options):
     if LAYOUT not in options:
         return [{
-            "id": f"{kind + 1:012x}", "kind": kind, "name": "", "enabled": True,
+            "id": f"{kind + 1:012x}", "kind": kind, "name": "", "caption": "", "enabled": True,
             "entities": [_entity(options.get(key), DOMAINS[kind]) for key in
                          (PAGE_KEYS[kind:kind + 1] if kind < 5 else PAGE_KEYS[5:])],
         } for kind in range(len(TEMPLATES))]
@@ -47,6 +47,8 @@ def load_pages(options):
         count = 3 if kind == 5 else 1
         pages.append({
             "id": identity, "kind": kind, "name": name if valid_name(name) else "",
+            "caption": page.get("caption", "") if valid_name(page.get("caption", "")) else "",
+
             "enabled": page.get("enabled") is True,
             "entities": [_entity(entities[i], DOMAINS[kind]) if i < len(entities) else None
                          for i in range(count)],

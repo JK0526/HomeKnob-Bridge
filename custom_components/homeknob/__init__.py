@@ -11,6 +11,8 @@ DOMAIN = "homeknob"
 
 async def async_setup(hass, config):
     await ensure_runtime(hass)
+    from .panel import register
+    await register(hass)
     return True
 
 

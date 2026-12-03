@@ -115,6 +115,21 @@ class DynamicLinkTest(unittest.IsolatedAsyncioTestCase):
                                   seq=seq, enabled=True)).encode()
         await self.send(LINK.TYPE_PUBLISH, LINK.publish_payload(f"{BASE}/homeknob/set", payload, retain))
 
+    async def test_caption_and_authenticated_layout_receipt(self):
+        self.states["light.first"].name = "客廳主燈"
+        self.entry.options[LAYOUT.LAYOUT][1]["caption"] = "自訂下排"
+        await self.knob.update(None, self.entry)
+
+        snapshot = await self.connect()
+        self.assertEqual(snapshot["layout"][0][4], "客廳主燈")
+        self.assertEqual(snapshot["layout"][1][4], "自訂下排")
+        for revision in ("obsolete", snapshot["rev"]):
+            await self.send(LINK.TYPE_PUBLISH, LINK.publish_payload(
+                f"{BASE}/homeknob/applied", revision.encode(), False))
+            await self.send(LINK.TYPE_PING, b"")
+            self.assertEqual((await self.read())[0], LINK.TYPE_PONG)
+            self.assertEqual(self.knob.applied_revision, revision if revision == snapshot["rev"] else "")
+
     async def test_reorder_rebind_shared_state_and_reconnect(self):
         snapshot = await self.connect()
         self.assertEqual([row[2] for row in snapshot["layout"][:2]], ["客廳", "書房"])

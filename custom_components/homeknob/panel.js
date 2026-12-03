@@ -1,0 +1,151 @@
+const templates = ["燈光亮度", "冷氣控制", "窗簾控制", "燈光色溫", "音量控制", "場景控制"];
+const domains = ["light", "climate", "cover", "light", "media_player", "scene"];
+const colors = ["#edb600", "#35bdf4", "#34d399", "#ff9646", "#a788fa", "#28cdbb"];
+class HomeKnobManager extends HTMLElement {
+  set hass(value) {
+    this.client = value;
+    if (!this.shadowRoot) {
+      this.attachShadow({mode: "open"});
+      this.load();
+    }
+  }
+
+  async load() {
+    try {
+      this.data = await this.client.callWS({type: "homeknob/config"});
+      this.device = this.data.devices.find(d => d.id === this.device?.id) ?? this.data.devices[0];
+      this.pages = structuredClone(this.device?.pages ?? []);
+      this.dirty = false;
+      this.render();
+    } catch (error) {
+      this.shadowRoot.textContent = error.message;
+    }
+  }
+
+  render() {
+    const root = this.shadowRoot;
+    root.innerHTML = `<style>
+      :host{display:block;color:var(--primary-text-color);padding:1rem}
+      main{max-width:850px;margin:auto} header{display:flex;gap:1rem;align-items:center;flex-wrap:wrap}
+      article{display:grid;grid-template-columns:104px minmax(0,1fr);gap:1rem;padding:1rem;margin:1rem 0;border:1px solid var(--divider-color);border-radius:14px;background:var(--card-background-color)}
+      label{display:grid;gap:.25rem;margin-bottom:.5rem} button,input,select{font:inherit;color:inherit;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:.55rem;max-width:100%}
+      button{cursor:pointer;margin:.2rem} button:disabled{opacity:.5;cursor:default}
+      .dial{height:94px;border:4px solid var(--accent);border-bottom-color:#222;border-radius:50%;display:flex;flex-direction:column;justify-content:center;text-align:center;background:#000;color:white;min-width:0}
+      .dial span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0 9px;font-size:.7rem} .dial span:first-child{color:var(--accent)} .dial b{font-size:1.5rem}
+      @media(max-width:480px){article{grid-template-columns:1fr}.dial{width:94px}}
+    </style><main><header><h1>HomeKnob</h1><span id="status"></span></header><section id="body"></section><p role="status" id="result"></p></main>`;
+    const body = root.querySelector("#body");
+    const add = (parent, tag, text = "") => {
+      const el = document.createElement(tag);
+      el.textContent = text;
+      parent.append(el);
+      return el;
+    };
+    const button = (parent, title, action, disabled = false) => {
+      const el = add(parent, "button", title);
+      el.disabled = disabled;
+      el.onclick = action;
+      return el;
+    };
+    const select = (parent, title, options, value, change) => {
+      const el = add(add(parent, "label", title), "select");
+      for (const [id, name] of options) add(el, "option", name).value = id;
+      el.value = value;
+      el.onchange = () => change(el.value);
+    };
+    if (!this.device) {
+      add(body, "p", "請先在 HA 新增 HomeKnob Bridge");
+      button(body, "重新載入", () => this.load());
+      return;
+    }
+    root.querySelector("#status").textContent = this.device.online ? "● 已連線" : "○ 未連線";
+    select(body, "設備", this.data.devices.map(d => [d.id, d.name]), this.device.id, id => {
+      if (!this.dirty || confirm("放棄目前未儲存的修改？")) {
+        this.device = this.data.devices.find(d => d.id === id);
+        this.pages = structuredClone(this.device.pages);
+        this.dirty = false;
+      }
+      this.render();
+    });
+    const redraw = () => { this.dirty = true; this.render(); };
+    this.pages.forEach((page, index) => {
+      const row = add(body, "article");
+      const dial = add(row, "div");
+      dial.className = "dial";
+      dial.style.setProperty("--accent", colors[page.kind]);
+      const title = add(dial, "span");
+      add(dial, "b", ["75%", "26°", "50%", "3000K", "35%", "回家"][page.kind]);
+      const caption = add(dial, "span");
+      const fields = add(row, "div");
+      const preview = () => {
+        title.textContent = page.name || templates[page.kind];
+        caption.textContent = page.caption || this.data.entities.find(e => page.entities.includes(e.id))?.name || "";
+      };
+      select(fields, "控制類型", templates.map((s, i) => [i, s]), page.kind, value => {
+        page.kind = Number(value);
+        page.entities = Array(page.kind === 5 ? 3 : 1).fill(null);
+        redraw();
+      });
+      for (const [key, label] of [["name", "上排標題"], ["caption", "下排名稱"]]) {
+        const input = add(add(fields, "label", label), "input");
+        input.value = page[key] || "";
+        input.maxLength = 24;
+        input.oninput = () => { page[key] = input.value; this.dirty = true; preview(); };
+      }
+      page.entities.forEach((entity, slot) => {
+        const options = this.data.entities.filter(e => e.id.startsWith(domains[page.kind] + "."));
+        if (entity && !options.some(e => e.id === entity)) options.push({id: entity, name: entity});
+        select(fields, page.kind === 5 ? ["回家", "離家", "晚安"][slot] : "HA 實體",
+          [["", "未綁定"], ...options.map(e => [e.id, e.name])], entity || "", id => {
+            page.entities[slot] = id || null;
+            redraw();
+          });
+      });
+      button(fields, page.enabled ? "停用" : "啟用", () => { page.enabled = !page.enabled; redraw(); });
+      for (const [delta, text] of [[-1, "上移"], [1, "下移"]]) {
+        const next = index + delta;
+        button(fields, text, () => {
+          [this.pages[next], this.pages[index]] = [page, this.pages[next]];
+          redraw();
+        }, next < 0 || next >= this.pages.length);
+      }
+      button(fields, "刪除", () => { this.pages.splice(index, 1); redraw(); });
+      preview();
+    });
+    button(body, "新增頁面", () => {
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(6)), v => v.toString(16).padStart(2, "0")).join("");
+      this.pages.push({id, kind: 0, name: "", caption: "", enabled: true, entities: [null]});
+      redraw();
+    }, this.pages.length >= 12);
+    button(body, "取消修改／重新載入", () => this.load());
+    button(body, "儲存並同步", async event => {
+      const result = root.querySelector("#result");
+      event.currentTarget.disabled = true;
+      try {
+        const reply = await this.client.callWS({type: "homeknob/save", device: this.device.id,
+          version: this.device.version, pages: this.pages});
+        const deviceId = this.device.id;
+        await this.load();
+        const status = root.querySelector("#result");
+        if (!status) return;
+        status.textContent = reply.online ? "已儲存，等待旋鈕確認" : "已儲存，設備重新連線後同步";
+        for (let attempt = 0; reply.online && attempt < 8; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 500));
+          const config = await this.client.callWS({type: "homeknob/config"});
+          const device = config.devices.find(item => item.id === deviceId);
+          if (!status.isConnected) break;
+          if (device?.version === reply.version && device.synced) {
+            status.textContent = "旋鈕已套用配置";
+            break;
+          }
+        }
+      } catch (error) {
+        result.textContent = error.message;
+        root.querySelector("main").querySelectorAll("button").forEach(el => {
+          if (el.textContent === "儲存並同步") el.disabled = false;
+        });
+      }
+    });
+  }
+}
+if (!customElements.get("homeknob-manager")) customElements.define("homeknob-manager", HomeKnobManager);

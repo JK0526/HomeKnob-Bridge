@@ -15,7 +15,7 @@ from .homeknob_controls import (
     READY, available, page_state, service_for, slot_state,
 )
 
-from .homeknob_layout import load_pages
+from .homeknob_layout import NAME_GLYPHS, load_pages
 
 _LOGGER = logging.getLogger(__name__)
 KIND = "homeknob"
@@ -34,6 +34,7 @@ class HomeKnob:
         self.base = base_for(entry.data.get("device_id"))
         self.pages = {}
         self.revision = ""
+        self.applied_revision = ""
         self.online = False
         self.lock = asyncio.Lock()
         self.pending = {}
@@ -43,6 +44,7 @@ class HomeKnob:
         self.subscriptions = [
             broker.subscribe(f"{self.base}/stat/connected", self._connected),
             broker.subscribe(f"{self.base}/homeknob/set", self._command),
+            broker.subscribe(f"{self.base}/homeknob/applied", self._applied),
         ]
         self._bind()
 
@@ -65,6 +67,10 @@ class HomeKnob:
     async def update(self, hass, entry):
         async with self.lock:
             self._bind()
+
+    def _applied(self, topic, payload, retained):
+        if self.online and not retained and payload == self.revision.encode():
+            self.applied_revision = self.revision
 
     def _connected(self, topic, payload, retained):
         self.online = payload == b"1"
@@ -115,7 +121,11 @@ class HomeKnob:
             else:
                 entity = entities[0]
                 data = page_state(kind, entity, self.snapshot(kind, entity))
-            layout.append([identity, kind, page["name"], data])
+            state = next((s for entity in entities if entity and (s := self.hass.states.get(entity))), None)
+            caption = page.get("caption") or (getattr(state, "name", "") if state else "")
+            caption = "".join(ch if ch in NAME_GLYPHS else "?" for ch in caption[:24])
+            layout.append([identity, kind, page["name"], data, caption])
+
         self.broker.publish(f"{self.base}/homeknob/pages", json.dumps(
             {"rev": self.revision, "layout": layout}, ensure_ascii=False, separators=(",", ":")
         ).encode(), retain=False)
