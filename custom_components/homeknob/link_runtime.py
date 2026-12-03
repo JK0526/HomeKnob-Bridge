@@ -195,11 +195,10 @@ class LinkRuntime:
     return reason
 
   def accept_pairing(self, device_id: str, base: str) -> Optional[str]:
+    # A plaintext connection cannot replace a live authenticated session.
+    # After local unpair, the config flow can preserve the existing entry
+    # and swap its key only after both sides approve number comparison.
     pending = self.pending.get(device_id)
-    if pending is not None:
-      return pending.ha_prefix if pending.base == base else None
-    for entry in self._entries_for(device_id):
-      values = _entry_values(entry)
-      if _normalise(values.get(CONF_BASE_TOPIC), DEFAULT_BASE) == base:
-        return _normalise(values.get(CONF_HA_PREFIX), DEFAULT_PREFIX)
+    if pending is not None and pending.base == base and not self.server.connected(device_id):
+      return pending.ha_prefix
     return None

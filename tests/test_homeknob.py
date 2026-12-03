@@ -142,6 +142,22 @@ class DynamicLinkTest(unittest.IsolatedAsyncioTestCase):
         self.knob.publish()
         self.assertFalse((await self.snapshot())["layout"][-1][3][2])
 
+    async def test_pairing_requires_pending_flow_and_no_authenticated_session(self):
+        self.assertIsNone(self.runtime.accept_pairing(IDENTITY, BASE))
+        pending = self.runtime.begin_setup(IDENTITY, BASE, "homeknob")
+        self.assertEqual(self.runtime.accept_pairing(IDENTITY, BASE), "homeknob")
+        self.assertIsNone(self.runtime.accept_pairing(IDENTITY, BASE + "/other"))
+        await self.connect()
+        self.assertIsNone(self.runtime.accept_pairing(IDENTITY, BASE))
+        self.writer.close()
+        await self.writer.wait_closed()
+        for _ in range(20):
+            if not self.runtime.server.connected(IDENTITY):
+                break
+            await asyncio.sleep(.01)
+        self.assertEqual(self.runtime.accept_pairing(IDENTITY, BASE), "homeknob")
+        pending.close()
+
     async def test_scene_slots_publish_independent_names(self):
         scene = self.entry.options[LAYOUT.LAYOUT][3]
         scene["entities"][1] = "script.away"
