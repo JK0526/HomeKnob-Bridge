@@ -110,10 +110,37 @@ class DynamicLinkTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(retained)
         return json.loads(body)
 
-    async def command(self, rev, identity, action="set", value=54, seq=0, retain=False, action_id="000000000001"):
+    async def command(self, rev, identity, action="set", value=54, seq=0, retain=False, action_id="000000000001", enabled=True):
         payload = json.dumps(dict(rev=rev, id=identity, action=action, value=value,
-                                  seq=seq, enabled=True, action_id=action_id)).encode()
+                                  seq=seq, enabled=enabled, action_id=action_id)).encode()
         await self.send(LINK.TYPE_PUBLISH, LINK.publish_payload(f"{BASE}/homeknob/set", payload, retain))
+
+    async def test_volume_direction_mute_and_state_round_trip(self):
+        identity = "000000000151"
+        self.layout.append({"id": identity, "kind": 4, "name": "", "enabled": True,
+                            "entities": ["media_player.receiver"]})
+        state = self.states["media_player.receiver"] = types.SimpleNamespace(
+            state="playing", attributes={"supported_features": 13, "volume_level": .42,
+                                         "is_volume_muted": False})
+        await self.knob.update(None, self.entry)
+        current = await self.connect()
+        self.assertEqual(current["layout"][-1][3], [4, 42, True, 0, 100, 1, "%", 3, 48, 13])
+        await self.command(current["rev"], identity, "playback", enabled=False)
+        await self.snapshot()
+        self.assertEqual(self.calls[-1][:2], ("media_player", "media_pause"))
+        state.state = "paused"
+        state.attributes["supported_features"] = 16396
+        self.knob.publish()
+        self.assertEqual((await self.snapshot())["layout"][-1][3][8], 16)
+        await self.command(current["rev"], identity, "playback")
+        await self.snapshot()
+        self.assertEqual(self.calls[-1][:2], ("media_player", "media_play"))
+        await self.command(current["rev"], identity, "power", enabled=False)
+        await self.snapshot()
+        self.assertTrue(self.calls[-1][2]["is_volume_muted"])
+        state.attributes["is_volume_muted"] = True
+        self.knob.publish()
+        self.assertFalse((await self.snapshot())["layout"][-1][3][2])
 
     async def test_scene_slots_publish_independent_names(self):
         scene = self.entry.options[LAYOUT.LAYOUT][3]
@@ -224,11 +251,24 @@ def test_volume_uses_play_pause_and_keeps_wire_flags_compatible():
         "supported_features": 16384 | 1 | 4 | 8, "volume_level": 0.42, "is_volume_muted": True,
     })
     view = controls.page_state(4, "media_player.test", state)
-    assert view == [4, 42, False, 0, 100, 1, "%", 3, 48]
+    assert view == [4, 42, False, 0, 100, 1, "%", 3, 48, 16397]
     assert controls.service_for(4, "playback", 42, False, state) == ("media_player", "media_pause", {})
     assert controls.service_for(4, "playback", 42, True, state) == ("media_player", "media_play", {})
     assert controls.service_for(4, "power", 42, True, state) == (
         "media_player", "volume_mute", {"is_volume_muted": False})
     state.attributes["supported_features"] = 8
-    assert controls.page_state(4, "media_player.test", state)[-1] == 0
+    state.state = "idle"
+    assert controls.page_state(4, "media_player.test", state)[8] == 0
     assert controls.service_for(4, "playback", 42, True, state) is None
+
+
+def test_volume_support_is_checked_for_the_current_direction():
+    controls = load_link_module("homeknob_controls")
+    state = types.SimpleNamespace(state="playing", attributes={"supported_features": 1})
+    assert controls.page_state(4, "media_player.test", state)[8] == 48
+    assert controls.service_for(4, "playback", 0, False, state) == ("media_player", "media_pause", {})
+    assert controls.service_for(4, "playback", 0, True, state) is None
+    state.state = "paused"
+    state.attributes["supported_features"] = 16384
+    assert controls.page_state(4, "media_player.test", state)[8] == 16
+    assert controls.service_for(4, "playback", 0, True, state) == ("media_player", "media_play", {})

@@ -20,7 +20,7 @@ class HomeKnobManager extends HTMLElement {
       const state = this.client.states?.[icon.dataset.entity];
       const features = state?.attributes.supported_features || 0;
       const playing = ["playing", "buffering"].includes(state?.state);
-      const playable = (features & 16385) === 16385;
+      const playable = (features & (playing ? 1 : 16384)) !== 0;
       const mute = (features & 8) !== 0;
       icon.textContent = [playable ? (playing ? "Ⅱ" : "▶") : "",
         mute ? (state.attributes.is_volume_muted ? "🔇" : "🔊") : ""].filter(Boolean).join("  ");

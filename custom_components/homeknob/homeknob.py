@@ -152,8 +152,10 @@ class HomeKnob:
             caption = self.display_name(page.get("caption") or getattr(state, "name", ""))
             layout.append([identity, kind, page["name"], page_state(kind, entity, state), caption])
 
+        metadata = getattr(self.hass, "data", {}).get("homeknob", {}).get("panel", {})
         self.broker.publish(f"{self.base}/homeknob/pages", json.dumps(
-            {"rev": self.revision, "layout": layout}, ensure_ascii=False, separators=(",", ":")
+            {"rev": self.revision, "layout": layout, "bridge": metadata.get("bridge_version")},
+            ensure_ascii=False, separators=(",", ":")
         ).encode(), retain=False)
     def _command(self, topic, payload, retained):
         if not self.online or retained or len(payload) > 256:
