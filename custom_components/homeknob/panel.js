@@ -1,3 +1,6 @@
+const schemaVersion = 2;
+const frontendVersion = new URL(import.meta.url).pathname.match(/panel-([a-f0-9]{16})\.js$/)?.[1];
+const reloadMessage = "面板與 Bridge 的配置版本不相容，請重新載入 Home Assistant 頁面。";
 const templates = ["燈光亮度", "冷氣控制", "窗簾控制", "燈光色溫", "音量控制", "場景控制"];
 const domains = ["light", "climate", "cover", "light", "media_player", "scene"];
 const colors = ["#f2b600", "#35bdf2", "#32d399", "#ff923d", "#a98afa", "#28d5c1"];
@@ -14,15 +17,36 @@ class HomeKnobManager extends HTMLElement {
     return Array.from(crypto.getRandomValues(new Uint8Array(6)), v => v.toString(16).padStart(2, "0")).join("");
   }
 
+  async getConfig() {
+    const config = await this.client.callWS({type: "homeknob/config", schema_version: schemaVersion});
+    if (config.schema_version !== schemaVersion || config.frontend_version !== frontendVersion) {
+      throw Object.assign(new Error(reloadMessage), {code: "schema_mismatch"});
+    }
+    return config;
+  }
+
+  showError(error) {
+    if (!["schema_mismatch", "unknown_command", "invalid_format"].includes(error.code)) {
+      this.shadowRoot.textContent = error.message;
+      return;
+    }
+    const root = this.shadowRoot;
+    root.textContent = reloadMessage;
+    const reload = document.createElement("button");
+    reload.textContent = "重新載入";
+    reload.onclick = () => location.reload();
+    root.append(reload);
+  }
+
   async load() {
     try {
-      this.data = await this.client.callWS({type: "homeknob/config"});
+      this.data = await this.getConfig();
       this.device = this.data.devices.find(d => d.id === this.device?.id) ?? this.data.devices[0];
       this.pages = structuredClone(this.device?.pages ?? []);
       this.dirty = false;
       this.render();
     } catch (error) {
-      this.shadowRoot.textContent = error.message;
+      this.showError(error);
     }
   }
 
@@ -50,7 +74,8 @@ class HomeKnobManager extends HTMLElement {
       .dots i.active{background:var(--accent)}
       @media(max-width:480px){article{grid-template-columns:1fr}.dial{width:min(65%,220px);margin:auto}}
 
-    </style><main><header><h1>HomeKnob</h1><span id="status"></span></header><section id="body"></section><p role="status" id="result"></p></main>`;
+    </style><main><header><h1>HomeKnob</h1><span id="status"></span></header><p id="versions"></p><section id="body"></section><p role="status" id="result"></p></main>`;
+    root.querySelector("#versions").textContent = `Bridge ${this.data.bridge_version} · 前端 ${frontendVersion} · Schema ${schemaVersion}`;
     const body = root.querySelector("#body");
     const add = (parent, tag, text = "") => {
       const el = document.createElement(tag);
@@ -192,7 +217,7 @@ class HomeKnobManager extends HTMLElement {
       event.currentTarget.disabled = true;
       try {
         const reply = await this.client.callWS({type: "homeknob/save", device: this.device.id,
-          version: this.device.version, pages: this.pages});
+          schema_version: schemaVersion, version: this.device.version, pages: this.pages});
         const deviceId = this.device.id;
         await this.load();
         const status = root.querySelector("#result");
@@ -200,7 +225,7 @@ class HomeKnobManager extends HTMLElement {
         status.textContent = reply.online ? "已儲存，等待旋鈕確認" : "已儲存，設備重新連線後同步";
         for (let attempt = 0; reply.online && attempt < 8; attempt++) {
           await new Promise(resolve => setTimeout(resolve, 500));
-          const config = await this.client.callWS({type: "homeknob/config"});
+          const config = await this.getConfig();
           const device = config.devices.find(item => item.id === deviceId);
           if (!status.isConnected) break;
           if (device?.version === reply.version && device.synced) {
@@ -209,12 +234,17 @@ class HomeKnobManager extends HTMLElement {
           }
         }
       } catch (error) {
-        result.textContent = error.message;
-        root.querySelector("main").querySelectorAll("button").forEach(el => {
+        if (error.code === "schema_mismatch" || error.code === "unknown_command") {
+          this.showError(error);
+          return;
+        }
+        (root.querySelector("#result") || result).textContent = error.message;
+        root.querySelectorAll("main button").forEach(el => {
           if (el.textContent === "儲存並同步") el.disabled = false;
         });
       }
     });
   }
 }
-if (!customElements.get("homeknob-manager")) customElements.define("homeknob-manager", HomeKnobManager);
+const elementName = `homeknob-manager-${frontendVersion}`;
+if (frontendVersion && !customElements.get(elementName)) customElements.define(elementName, HomeKnobManager);

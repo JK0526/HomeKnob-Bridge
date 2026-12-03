@@ -1,6 +1,7 @@
 """Admin-only HomeKnob configuration using the existing config entries."""
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import voluptuous as vol
@@ -9,16 +10,87 @@ from homeassistant.components.http import StaticPathConfig
 
 from .homeknob import HomeKnob
 from .homeknob_controls import capabilities
-from .homeknob_layout import DOMAINS, LAYOUT, MAX_PAGES, load_pages
+from .homeknob_layout import DOMAINS, LAYOUT, MAX_NAME, MAX_PAGES, NAME_GLYPHS, load_pages
+
+
+SCHEMA_VERSION = 2
+RELOAD_MESSAGE = "面板與 Bridge 的配置版本不相容，請重新載入 Home Assistant 頁面。"
+ASSET = Path(__file__).with_name("panel.js")
+
+
+def panel_metadata():
+    manifest = json.loads(ASSET.with_name("manifest.json").read_text(encoding="utf-8"))
+    digest = hashlib.sha256(ASSET.read_bytes()).hexdigest()[:16]
+    return {"bridge_version": manifest["version"], "frontend_version": digest,
+            "schema_version": SCHEMA_VERSION}
+
+
+def check_schema(connection, msg):
+    supplied = msg.get("schema_version")
+    if type(supplied) is int and supplied == SCHEMA_VERSION:
+        return True
+    connection.send_error(msg["id"], "schema_mismatch", RELOAD_MESSAGE)
+    return False
+
+
+def validate_layout(raw):
+    if not isinstance(raw, list) or len(raw) > MAX_PAGES:
+        return "invalid_format", f"頁面配置必須是最多 {MAX_PAGES} 頁的清單。"
+    for index, page in enumerate(raw, 1):
+        if not isinstance(page, dict):
+            return "invalid_format", f"第 {index} 頁的配置格式不正確。"
+        if type(page.get("enabled")) is not bool:
+            return "invalid_format", f"第 {index} 頁的啟用狀態格式不正確。"
+
+        names = [(f"第 {index} 頁上排標題", page.get("name"))]
+        kind = page.get("kind")
+        if type(kind) is not int or not 0 <= kind < len(DOMAINS):
+            return "invalid_format", f"第 {index} 頁的控制類型不正確。"
+        if kind == 5:
+            actions = page.get("actions")
+            if not isinstance(actions, list) or not 1 <= len(actions) <= 8:
+                return "invalid_format", f"第 {index} 頁必須包含 1 至 8 個動作。"
+            for slot, action in enumerate(actions, 1):
+                if not isinstance(action, dict):
+                    return "invalid_format", f"第 {index} 頁第 {slot} 個動作格式不正確。"
+                names.append((f"第 {index} 頁第 {slot} 個動作名稱", action.get("name")))
+            entities = [action.get("entity") for action in actions]
+            domains = ("scene", "script")
+        else:
+            names.append((f"第 {index} 頁下排名稱", page.get("caption")))
+            entities = page.get("entities")
+            domains = (DOMAINS[kind],)
+        for label, name in names:
+            if not isinstance(name, str) or len(name) > MAX_NAME:
+                return "invalid_format", f"{label}須為最多 {MAX_NAME} 字的文字。"
+            invalid = next((char for char in name if char not in NAME_GLYPHS), None)
+            if invalid is not None:
+                return "unsupported_character", f"{label}包含不支援字元 {invalid!r}。"
+        if not isinstance(entities, list):
+            return "invalid_format", f"第 {index} 頁的實體配置格式不正確。"
+        for entity in entities:
+            if entity is None:
+                continue
+            if not isinstance(entity, str) or not re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", entity):
+                return "invalid_format", f"第 {index} 頁的實體 ID 格式不正確。"
+            if entity.split(".", 1)[0] not in domains:
+                return "unsupported_entity", f"第 {index} 頁的實體不支援此控制：{entity}"
+    if load_pages({LAYOUT: raw}) != raw:
+        return "invalid_format", "頁面配置欄位不正確，或頁面／動作 ID 無效或重複。"
+    return None
 
 
 def version(pages):
     return hashlib.sha256(json.dumps(pages, sort_keys=True).encode()).hexdigest()
 
 
-@websocket_api.websocket_command({vol.Required("type"): "homeknob/config"})
+@websocket_api.websocket_command({
+    vol.Required("type"): "homeknob/config", vol.Optional("schema_version"): object,
+})
 @websocket_api.require_admin
 def config(hass, connection, msg):
+    if not check_schema(connection, msg):
+        return
     devices = []
     for knob in hass.data["homeknob"]["entries"].values():
         pages = load_pages(knob.entry.options)
@@ -28,15 +100,18 @@ def config(hass, connection, msg):
                             and knob.applied_revision == knob.revision))
     entities = [{"id": state.entity_id, "name": state.name, "display": HomeKnob.display_name(state.name)}
                 for state in hass.states.async_all() if state.domain in (*DOMAINS, "script")]
-    connection.send_result(msg["id"], dict(devices=devices, entities=entities))
+    connection.send_result(msg["id"], dict(devices=devices, entities=entities, **hass.data["homeknob"]["panel"]))
 
 
 @websocket_api.websocket_command({
     vol.Required("type"): "homeknob/save", vol.Required("device"): str,
-    vol.Required("version"): str, vol.Required("pages"): list,
+    vol.Required("version"): str, vol.Required("pages"): object,
+    vol.Optional("schema_version"): object,
 })
 @websocket_api.require_admin
 def save(hass, connection, msg):
+    if not check_schema(connection, msg):
+        return
     knob = hass.data["homeknob"]["entries"].get(msg["device"])
     if knob is None:
         connection.send_error(msg["id"], "not_found", "找不到設備")
@@ -45,10 +120,9 @@ def save(hass, connection, msg):
     if version(original) != msg["version"]:
         connection.send_error(msg["id"], "conflict", "配置已變更，請重新載入")
         return
-    raw = msg["pages"]
-    pages = load_pages({LAYOUT: raw}) if len(raw) <= MAX_PAGES else []
-    if len(raw) > MAX_PAGES or pages != raw:
-        connection.send_error(msg["id"], "invalid_format", "頁面配置或字型不支援")
+    pages = msg["pages"]
+    if error := validate_layout(pages):
+        connection.send_error(msg["id"], *error)
         return
     old = {page["id"]: page for page in original}
     for page in pages:
@@ -59,7 +133,7 @@ def save(hass, connection, msg):
             for item in page["actions"]:
                 entity = item["entity"]
                 if entity and not hass.states.get(entity) and old_actions.get(item["id"]) != entity:
-                    connection.send_error(msg["id"], "unsupported", f"找不到實體：{entity}")
+                    connection.send_error(msg["id"], "unsupported_entity", f"找不到實體：{entity}")
                     return
             continue
         for index, entity in enumerate(page["entities"]):
@@ -73,19 +147,21 @@ def save(hass, connection, msg):
             if (previous.get("kind") == kind and index < len(previous_entities)
                     and previous_entities[index] == entity):
                 continue
-            connection.send_error(msg["id"], "unsupported", f"實體不支援此控制：{entity}")
+            connection.send_error(msg["id"], "unsupported_entity", f"實體不支援此控制：{entity}")
             return
     hass.config_entries.async_update_entry(knob.entry, options={**knob.entry.options, LAYOUT: pages})
     connection.send_result(msg["id"], {"version": version(pages), "online": knob.online})
 
 
 async def register(hass):
-    await hass.http.async_register_static_paths([
-        StaticPathConfig("/homeknob-assets/panel.js", str(Path(__file__).with_name("panel.js")), False)
-    ])
+    metadata = await hass.async_add_executor_job(panel_metadata)
+    hass.data.setdefault("homeknob", {})["panel"] = metadata
+    digest = metadata["frontend_version"]
+    url = f"/homeknob-assets/panel-{digest}.js"
+    await hass.http.async_register_static_paths([StaticPathConfig(url, str(ASSET), False)])
     websocket_api.async_register_command(hass, config)
     websocket_api.async_register_command(hass, save)
     await panel_custom.async_register_panel(
-        hass, "homeknob", "homeknob-manager", sidebar_title="HomeKnob",
-        sidebar_icon="mdi:knob", module_url="/homeknob-assets/panel.js", require_admin=True,
+        hass, "homeknob", f"homeknob-manager-{digest}", sidebar_title="HomeKnob",
+        sidebar_icon="mdi:knob", module_url=url, require_admin=True,
     )
