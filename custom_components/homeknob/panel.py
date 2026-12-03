@@ -21,7 +21,9 @@ DIAL_FONT = ASSET.with_name("homeknob-dial.woff")
 
 def panel_metadata():
     manifest = json.loads(ASSET.with_name("manifest.json").read_text(encoding="utf-8"))
-    digest = hashlib.sha256(ASSET.read_bytes() + DIAL_FONT.read_bytes()).hexdigest()[:16]
+    # A version-only release must also refresh the cached sidebar module.
+    digest = hashlib.sha256(ASSET.read_bytes() + DIAL_FONT.read_bytes() +
+                            b"\0" + manifest["version"].encode()).hexdigest()[:16]
     return {"bridge_version": manifest["version"], "frontend_version": digest,
             "schema_version": SCHEMA_VERSION}
 

@@ -88,3 +88,20 @@ def test_device_settings_require_current_revision_and_authenticated_subscriber()
     panel.device_save(hass, connection, msg)
     assert replies[-1][1] == "offline"
     assert len(sent) == 1
+
+
+def test_manifest_only_release_invalidates_panel_cache(tmp_path, monkeypatch):
+    asset = tmp_path / "panel.js"
+    font = tmp_path / "dial.woff"
+    manifest = tmp_path / "manifest.json"
+    asset.write_bytes(b"unchanged module")
+    font.write_bytes(b"unchanged font")
+    monkeypatch.setattr(panel, "ASSET", asset)
+    monkeypatch.setattr(panel, "DIAL_FONT", font)
+    manifest.write_text('{"version":"1.0.0-beta.1"}')
+    old = panel.panel_metadata()
+    manifest.write_text('{"version":"1.0.0-beta.2"}')
+    new = panel.panel_metadata()
+    assert new["bridge_version"] == "1.0.0-beta.2"
+    assert new["frontend_version"] != old["frontend_version"]
+    assert new["schema_version"] == old["schema_version"]
