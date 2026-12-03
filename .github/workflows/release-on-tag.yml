@@ -6,6 +6,7 @@ on:
       - "v*"
       - "!v*-homeknob.*"
       - "!v*-dev.*"
+      - "!v*-beta.*" # Published explicitly as a pre-release with the ZIP asset.
 
 
 permissions:

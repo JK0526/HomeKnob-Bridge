@@ -1,6 +1,6 @@
 # HomeKnob Bridge
 
-HomeKnob Bridge `0.4.0-dev.3` 搭配 HomeKnob 韌體 `0.4.0-dev.3`。整合網域為 `homeknob`，安裝目錄為 `custom_components/homeknob`，使用 `_homeknob._tcp.local.` 發現設備，直連 TCP 埠為 8240–8247。可與原版 HomeTiles Bridge 同時運行。
+HomeKnob Bridge `1.0.0-beta.1` 搭配 HomeKnob 韌體 `1.0.0-beta.1`。整合網域為 `homeknob`，安裝目錄為 `custom_components/homeknob`，使用 `_homeknob._tcp.local.` 發現設備，直連 TCP 埠為 8240–8247。可與原版 HomeTiles Bridge 同時運行。
 
 ## 安裝
 
@@ -28,6 +28,6 @@ HA 2026.3 以上從整合的 `brand/` 載入品牌圖示。舊版 HACS 清單可
 
 側邊欄提供「控制頁面」與「設備設定」。配對並連線後可讀取亮度、閒置時間、記憶頁面與診斷資訊。時間填 0 可停用對應動作。面板會等待旋鈕回報已套用的新版本；離線時可在旋鈕本機調整正常亮度。
 
-HACS 依 SemVer 會把 `0.4.0-dev.1` 判為低於舊 `0.9.8-homeknob.9`。請在 HACS 啟用測試版本，使用「重新下載」手動指定 `v0.4.0-dev.3`。若前端沒有提供該版本，使用 Release ZIP 替換 `custom_components/homeknob` 後重新啟動 HA。保留原 Config Entry、設備與頁面設定，不需解除配對。
+韌體與 Bridge 共用 Semantic Versioning，Git 標籤加上 `v`。HACS 啟用測試版本後，`v1.0.0-beta.1` 的排序高於 `v0.9.8-homeknob.9` 與 `v0.4.0-dev.3`。更新後重新啟動 HA，既有 Config Entry、配對與頁面設定可直接沿用。未啟用測試版本的使用者不會收到此 Pre-release。
 
-音量頁會依播放器能力顯示播放／暫停及靜音狀態。搭配韌體 0.4.0-dev.3 時，旋轉調音量、短按切換播放／暫停、雙擊切換靜音。缺少播放或暫停能力時，短按仍切換靜音。
+音量頁會依播放器能力顯示播放／暫停及靜音狀態。搭配韌體 `1.0.0-beta.1` 時，旋轉調音量、短按切換播放／暫停、雙擊切換靜音。缺少播放或暫停能力時，短按仍切換靜音。
