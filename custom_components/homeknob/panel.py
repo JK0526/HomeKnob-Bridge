@@ -7,6 +7,7 @@ import voluptuous as vol
 from homeassistant.components import panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 
+from .homeknob import HomeKnob
 from .homeknob_controls import capabilities
 from .homeknob_layout import DOMAINS, LAYOUT, MAX_PAGES, load_pages
 
@@ -25,8 +26,8 @@ def config(hass, connection, msg):
                             online=knob.online, pages=pages, version=version(pages),
                             synced=knob.online and knob.layout == pages
                             and knob.applied_revision == knob.revision))
-    entities = [{ "id": state.entity_id, "name": state.name }
-                for state in hass.states.async_all() if state.domain in DOMAINS]
+    entities = [{"id": state.entity_id, "name": state.name, "display": HomeKnob.display_name(state.name)}
+                for state in hass.states.async_all() if state.domain in (*DOMAINS, "script")]
     connection.send_result(msg["id"], dict(devices=devices, entities=entities))
 
 
@@ -53,6 +54,14 @@ def save(hass, connection, msg):
     for page in pages:
         kind = page["kind"]
         previous = old.get(page["id"], {})
+        if kind == 5:
+            old_actions = {item["id"]: item["entity"] for item in previous.get("actions", [])}
+            for item in page["actions"]:
+                entity = item["entity"]
+                if entity and not hass.states.get(entity) and old_actions.get(item["id"]) != entity:
+                    connection.send_error(msg["id"], "unsupported", f"找不到實體：{entity}")
+                    return
+            continue
         for index, entity in enumerate(page["entities"]):
             if entity is None:
                 continue

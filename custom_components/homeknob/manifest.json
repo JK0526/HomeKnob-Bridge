@@ -1,7 +1,7 @@
 {
   "domain": "homeknob",
   "name": "HomeKnob Bridge",
-  "version": "0.9.8-homeknob.6",
+  "version": "0.9.8-homeknob.7",
   "documentation": "https://github.com/JK0526/HomeKnob-Bridge",
   "issue_tracker": "https://github.com/JK0526/HomeKnob-Bridge/issues",
   "codeowners": ["@JK0526"],

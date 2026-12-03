@@ -24,11 +24,11 @@ def _entity(value, domain):
 
 def load_pages(options):
     if LAYOUT not in options:
-        return [{
+        return load_pages({LAYOUT: [{
             "id": f"{kind + 1:012x}", "kind": kind, "name": "", "caption": "", "enabled": True,
             "entities": [_entity(options.get(key), DOMAINS[kind]) for key in
                          (PAGE_KEYS[kind:kind + 1] if kind < 5 else PAGE_KEYS[5:])],
-        } for kind in range(len(TEMPLATES))]
+        } for kind in range(len(TEMPLATES))]})
     raw = options[LAYOUT]
     if not isinstance(raw, (list, tuple)):
         return []
@@ -54,9 +54,30 @@ def load_pages(options):
                          for i in range(count)],
         })
         ids.add(identity)
-        aliases = page.get("scene_names", [])
-        if kind == 5 and isinstance(aliases, (list, tuple)) and len(aliases) == 3:
-            pages[-1]["scene_names"] = [name if valid_name(name) else "" for name in aliases]
+        if kind == 5:
+            actions = page.get("actions")
+            if not isinstance(actions, (list, tuple)):
+                aliases = page.get("scene_names", [])
+                if not isinstance(aliases, (list, tuple)):
+                    aliases = []
+                actions = [{"id": f"{i+1:012x}", "name": aliases[i] if i < len(aliases) else "",
+                            "entity": entities[i]} for i in range(min(3, len(entities))) if entities[i]]
+            normalized = []
+            action_ids = set()
+            for action in actions[:8]:
+                if not isinstance(action, Mapping):
+                    continue
+                aid = action.get("id")
+                if not isinstance(aid, str) or not ID.fullmatch(aid) or aid in action_ids:
+                    continue
+                action_ids.add(aid)
+                target = action.get("entity")
+                label = action.get("name", "")
+                normalized.append({"id": aid, "name": label if valid_name(label) else "",
+                                   "entity": _entity(target, "(?:scene|script)")})
+            pages[-1].pop("entities")
+            pages[-1].pop("caption")
+            pages[-1]["actions"] = normalized or [{"id": "000000000001", "name": "", "entity": None}]
         if len(pages) == MAX_PAGES:
             break
     return pages

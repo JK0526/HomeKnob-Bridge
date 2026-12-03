@@ -27,7 +27,7 @@ with patch.dict(sys.modules, {
 def test_migration_validation_and_limit():
     pages = LAYOUT.load_pages({"homeknob_light": "light.first", "homeknob_scene_away": "scene.away"})
     assert len(pages) == 6 and pages[0]["entities"] == ["light.first"]
-    assert pages[5]["entities"] == [None, "scene.away", None]
+    assert pages[5]["actions"] == [{"id": "000000000002", "name": "", "entity": "scene.away"}]
     assert LAYOUT.load_pages({LAYOUT.LAYOUT: []}) == []
     broken = dict(pages[0], entities=["climate.wrong"], name="🌙")
     many = [dict(broken, id=f"{i:012x}") for i in range(20)]
@@ -110,21 +110,38 @@ class DynamicLinkTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(retained)
         return json.loads(body)
 
-    async def command(self, rev, identity, action="set", value=54, seq=0, retain=False):
+    async def command(self, rev, identity, action="set", value=54, seq=0, retain=False, action_id="000000000001"):
         payload = json.dumps(dict(rev=rev, id=identity, action=action, value=value,
-                                  seq=seq, enabled=True)).encode()
+                                  seq=seq, enabled=True, action_id=action_id)).encode()
         await self.send(LINK.TYPE_PUBLISH, LINK.publish_payload(f"{BASE}/homeknob/set", payload, retain))
 
     async def test_scene_slots_publish_independent_names(self):
         scene = self.entry.options[LAYOUT.LAYOUT][3]
-        scene["entities"][1] = "scene.away"
+        scene["entities"][1] = "script.away"
         scene["scene_names"] = ["返家", "", ""]
         self.states["scene.home"].name = "回家燈光"
-        self.states["scene.away"] = types.SimpleNamespace(state="unknown", name="離家關燈")
+        self.states["script.away"] = types.SimpleNamespace(state="off", name="離家關燈")
         await self.knob.update(None, self.entry)
-        row = (await self.connect())["layout"][3]
-        self.assertEqual(row[5], ["返家", "離家關燈", ""])
-        self.assertEqual(row[6], ["回家燈光", "離家關燈", ""])
+        snapshot = await self.connect()
+        row = snapshot["layout"][3]
+        self.assertEqual(row[7], [["000000000001", "返家", 4], ["000000000002", "離家關燈", 4]])
+        await self.command(snapshot["rev"], row[0], "scene", seq=1, action_id="000000000002")
+        self.assertEqual((await self.snapshot())["layout"][3][8], [1, True])
+        self.assertEqual(self.calls[-1][:2], ("script", "turn_on"))
+        self.states["script.away"].state = "unavailable"
+        await self.command(snapshot["rev"], row[0], "scene", seq=2, action_id="000000000002")
+        self.assertEqual((await self.snapshot())["layout"][3][8], [2, False])
+        self.assertEqual(len(self.calls), 1)
+        normalized = LAYOUT.load_pages(self.entry.options)
+        normalized[3]["actions"].reverse()
+        self.entry.options[LAYOUT.LAYOUT] = normalized
+        await self.knob.update(None, self.entry)
+        reordered = await self.snapshot()
+        await self.command(snapshot["rev"], row[0], "scene", seq=3, action_id="000000000001")
+        await self.command(reordered["rev"], row[0], "scene", seq=1, action_id="000000000001")
+        self.assertEqual((await self.snapshot())["layout"][3][8], [1, True])
+        self.assertEqual(self.calls[1][:2], ("scene", "turn_on"))
+        self.assertEqual(len(self.calls), 2)
 
     async def test_caption_and_authenticated_layout_receipt(self):
         self.states["light.first"].name = "客廳主燈"

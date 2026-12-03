@@ -10,6 +10,10 @@ class HomeKnobManager extends HTMLElement {
     }
   }
 
+  newId() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(6)), v => v.toString(16).padStart(2, "0")).join("");
+  }
+
   async load() {
     try {
       this.data = await this.client.callWS({type: "homeknob/config"});
@@ -38,9 +42,12 @@ class HomeKnobManager extends HTMLElement {
       .dial span,.dial b{position:absolute;left:18%;right:18%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.1}
       .dial span{font-size:7.73cqw;font-weight:700}
       .dial span:first-child{top:24%;color:var(--accent)}
-      .dial span:last-child{top:66%;color:#a7a8b0}
+      .dial .caption{top:66%;color:#a7a8b0}
       .dial b{top:50%;transform:translateY(-50%);font-size:23cqw}
       .dial.scene b{font-size:9cqw}
+      .dots{position:absolute;top:80%;left:0;right:0;display:flex;justify-content:center;gap:1.6cqw}
+      .dots i{width:2.4cqw;aspect-ratio:1;background:#42464f;border-radius:50%}
+      .dots i.active{background:var(--accent)}
       @media(max-width:480px){article{grid-template-columns:1fr}.dial{width:min(65%,220px);margin:auto}}
 
     </style><main><header><h1>HomeKnob</h1><span id="status"></span></header><section id="body"></section><p role="status" id="result"></p></main>`;
@@ -85,56 +92,84 @@ class HomeKnobManager extends HTMLElement {
       dial.style.setProperty("--accent", colors[page.kind]);
       const title = add(dial, "span");
       const value = add(dial, "b", ["75%", "26°", "50%", "3000K", "35%", "回家"][page.kind]);
-      dial.style.setProperty("--progress", [202.5, 162, 135, 72, 94.5, 243][page.kind] + "deg");
+      dial.style.setProperty("--progress", [202.5, 162, 135, 72, 94.5, 270][page.kind] + "deg");
       dial.classList.toggle("scene", page.kind === 5);
       let slot = 0;
       const caption = add(dial, "span");
+      caption.className = "caption";
+      const dots = add(dial, "div");
+      dots.className = "dots";
       const fields = add(row, "div");
       const preview = () => {
         title.textContent = page.name || templates[page.kind];
-        const friendly = this.data.entities.find(e => e.id === page.entities[slot])?.name;
-        const fallback = ["客廳燈光", "冷房模式", "客廳窗簾", "暖白光", "客廳音響", "按壓執行"];
-        caption.textContent = (page.kind === 5 ? friendly : "") || page.caption || friendly || fallback[page.kind];
-        if (page.kind === 5) value.textContent = page.scene_names?.[slot] || friendly || ["回家", "離家", "晚安"][slot];
+        const item = page.actions?.[slot];
+        const entity = item?.entity || page.entities?.[0];
+        const friendly = this.data.entities.find(e => e.id === entity)?.display;
+        const fallback = ["客廳燈光", "冷房模式", "客廳窗簾", "暖白光", "客廳音響"];
+        if (page.kind === 5) {
+          value.textContent = Array.from(item?.name || friendly || entity || "未綁定").slice(0,24).join("");
+          caption.textContent = "按壓執行";
+          dots.replaceChildren(...page.actions.map((_, index) => {
+            const dot = document.createElement("i");
+            dot.classList.toggle("active", index === slot);
+            return dot;
+          }));
+        } else {
+          caption.textContent = page.caption || friendly || fallback[page.kind];
+        }
       };
       select(fields, "控制類型", templates.map((s, i) => [i, s]), page.kind, value => {
         page.kind = Number(value);
-        page.entities = Array(page.kind === 5 ? 3 : 1).fill(null);
-        delete page.scene_names;
+        if (page.kind === 5) {
+          page.actions = [{id: this.newId(), name: "", entity: null}];
+          delete page.entities;
+          delete page.caption;
+        } else {
+          page.entities = [null];
+          page.caption = "";
+          delete page.actions;
+        }
         redraw();
       });
-      for (const [key, label] of [["name", "上排標題"], ["caption", "下排名稱"]]) {
+      for (const [key, label] of (page.kind === 5 ? [["name", "上排標題"]] : [["name", "上排標題"], ["caption", "下排名稱"]])) {
         const input = add(add(fields, "label", label), "input");
         input.value = page[key] || "";
         input.maxLength = 24;
         input.oninput = () => { page[key] = input.value; this.dirty = true; preview(); };
       }
+      const chooseEntity = (label, options, entity, change) => {
+        if (entity && !options.some(e => e.id === entity)) options.push({id: entity, name: entity});
+        select(fields, label, [["", "未綁定"], ...options.map(e => [e.id, e.name])], entity || "", change);
+      };
       if (page.kind === 5) {
-        select(fields, "預覽場景", ["回家", "離家", "晚安"].map((name, i) => [i, name]), 0, value => {
+        select(fields, "預覽動作", page.actions.map((_, i) => [i, "動作 " + (i + 1)]), slot, value => {
           slot = Number(value);
           preview();
         });
-        ["回家", "離家", "晚安"].forEach((name, i) => {
-          const input = add(add(fields, "label", name + "顯示名稱"), "input");
+        page.actions.forEach((action, index) => {
+          const input = add(add(fields, "label", "動作 " + (index + 1) + " 顯示名稱"), "input");
           input.maxLength = 24;
-          input.value = page.scene_names?.[i] || "";
-          input.oninput = () => {
-            page.scene_names ??= ["", "", ""];
-            page.scene_names[i] = input.value;
-            this.dirty = true;
-            preview();
-          };
+          input.value = action.name;
+          input.oninput = () => { action.name = input.value; this.dirty = true; preview(); };
+          chooseEntity("Scene 或 Script", this.data.entities.filter(e => /^(scene|script)\./.test(e.id)),
+            action.entity, id => { action.entity = id || null; this.dirty = true; preview(); });
+          for (const [delta, label] of [[-1, "動作上移"], [1, "動作下移"]]) {
+            const next = index + delta;
+            button(fields, label, () => {
+              [page.actions[index], page.actions[next]] = [page.actions[next], action];
+              redraw();
+            }, next < 0 || next >= page.actions.length);
+          }
+          button(fields, "刪除動作", () => { page.actions.splice(index, 1); redraw(); }, page.actions.length === 1);
         });
+        button(fields, "新增動作", () => {
+          page.actions.push({id: this.newId(), name: "", entity: null});
+          redraw();
+        }, page.actions.length >= 8);
+      } else {
+        chooseEntity("HA 實體", this.data.entities.filter(e => e.id.startsWith(domains[page.kind] + ".")),
+          page.entities[0], id => { page.entities[0] = id || null; this.dirty = true; preview(); });
       }
-      page.entities.forEach((entity, slot) => {
-        const options = this.data.entities.filter(e => e.id.startsWith(domains[page.kind] + "."));
-        if (entity && !options.some(e => e.id === entity)) options.push({id: entity, name: entity});
-        select(fields, page.kind === 5 ? ["回家", "離家", "晚安"][slot] : "HA 實體",
-          [["", "未綁定"], ...options.map(e => [e.id, e.name])], entity || "", id => {
-            page.entities[slot] = id || null;
-            redraw();
-          });
-      });
       button(fields, page.enabled ? "停用" : "啟用", () => { page.enabled = !page.enabled; redraw(); });
       for (const [delta, text] of [[-1, "上移"], [1, "下移"]]) {
         const next = index + delta;
@@ -147,7 +182,7 @@ class HomeKnobManager extends HTMLElement {
       preview();
     });
     button(body, "新增頁面", () => {
-      const id = Array.from(crypto.getRandomValues(new Uint8Array(6)), v => v.toString(16).padStart(2, "0")).join("");
+      const id = this.newId();
       this.pages.push({id, kind: 0, name: "", caption: "", enabled: true, entities: [null]});
       redraw();
     }, this.pages.length >= 12);

@@ -4,7 +4,6 @@ import json
 import logging
 import re
 import secrets
-from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from homeassistant.core import callback
@@ -12,7 +11,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .homeknob_controls import (
-    READY, available, page_state, service_for, slot_state,
+    READY, UNBOUND, UNAVAILABLE, available, page_state, service_for,
 )
 
 from .homeknob_layout import NAME_GLYPHS, load_pages
@@ -39,6 +38,7 @@ class HomeKnob:
         self.lock = asyncio.Lock()
         self.pending = {}
         self.last_scene = {}
+        self.results = {}
         self.worker = None
         self.untrack = lambda: None
         self.subscriptions = [
@@ -52,6 +52,11 @@ class HomeKnob:
         self.revision = secrets.token_hex(8)
         self.pending.clear()
         self.last_scene = {}
+        self.results = {}
+
+    @staticmethod
+    def targets(page):
+        return [item["entity"] for item in page["actions"]] if page["kind"] == 5 else page["entities"]
 
     def _bind(self):
         self.untrack()
@@ -59,7 +64,7 @@ class HomeKnob:
         self.pages = {page["id"]: page for page in self.layout if page["enabled"]}
         self._reset()
         tracked = sorted({entity for page in self.pages.values()
-                          for entity in page["entities"] if entity})
+                          for entity in self.targets(page) if entity})
         self.untrack = (async_track_state_change_event(self.hass, tracked, self._state_changed)
                         if tracked else lambda: None)
         self.publish()
@@ -93,46 +98,29 @@ class HomeKnob:
                 })
         return state
 
-    def scene_snapshot(self, entities):
-        scene_states = [self.snapshot(5, entity) for entity in entities]
-        scenes = [slot_state(entity, state) for entity, state in zip(entities, scene_states)]
-        latest = None
-        selected = -1
-        for slot, state in enumerate(scene_states):
-            if scenes[slot] != READY:
-                continue
-            try:
-                activated = datetime.fromisoformat(state.state)
-            except ValueError:
-                continue
-            if activated.tzinfo is None:
-                activated = activated.replace(tzinfo=timezone.utc)
-            if latest is None or activated > latest:
-                latest, selected = activated, slot
-        return scenes, selected
+    @staticmethod
+    def display_name(label):
+        return "".join(ch if ch in NAME_GLYPHS else "?" for ch in label[:24])
 
     def publish(self):
         layout = []
         for identity, page in self.pages.items():
-            kind, entities = page["kind"], page["entities"]
+            kind = page["kind"]
             if kind == 5:
-                scenes, selected = self.scene_snapshot(entities)
-                data = [*scenes, selected]
-            else:
-                entity = entities[0]
-                data = page_state(kind, entity, self.snapshot(kind, entity))
-            state = next((s for entity in entities if entity and (s := self.hass.states.get(entity))), None)
-            caption = page.get("caption") or (getattr(state, "name", "") if state else "")
-            caption = "".join(ch if ch in NAME_GLYPHS else "?" for ch in caption[:24])
-            row = [identity, kind, page["name"], data, caption]
-            if kind == 5:
-                aliases = page.get("scene_names", ["", "", ""])
-                names = [getattr(self.hass.states.get(entity), "name", "") if entity else ""
-                         for entity in entities]
-                clean = lambda name: "".join(ch if ch in NAME_GLYPHS else "?" for ch in name[:24])
-                row.extend([[clean(alias or name) for alias, name in zip(aliases, names)],
-                            [clean(name) for name in names]])
-            layout.append(row)
+                actions = []
+                for action in page["actions"]:
+                    entity = action["entity"]
+                    state = self.snapshot(kind, entity)
+                    label = action["name"] or getattr(state, "name", "") or entity or "未綁定"
+                    status = UNBOUND if not entity else READY if available(state, scene=entity.startswith("scene.")) else UNAVAILABLE
+                    actions.append([action["id"], self.display_name(label), status])
+                layout.append([identity, kind, page["name"], [1, 1, 1, -1], "",
+                               None, None, actions, self.results.get(identity)])
+                continue
+            entity = page["entities"][0]
+            state = self.snapshot(kind, entity)
+            caption = self.display_name(page.get("caption") or getattr(state, "name", ""))
+            layout.append([identity, kind, page["name"], page_state(kind, entity, state), caption])
 
         self.broker.publish(f"{self.base}/homeknob/pages", json.dumps(
             {"rev": self.revision, "layout": layout}, ensure_ascii=False, separators=(",", ":")
@@ -155,16 +143,21 @@ class HomeKnob:
         if (type(value) is not int or type(enabled) is not bool
                 or action not in ("set", "power", "stop", "scene")):
             return
+        target = None
+        sequence = 0
         if action == "scene":
             sequence = data.get("seq")
-            if (kind != 5 or not 0 <= value < 3 or type(sequence) is not int
-                    or sequence <= self.last_scene.get(identity, 0)):
+            if (kind != 5 or type(sequence) is not int or sequence <= self.last_scene.get(identity, 0)):
+                return
+            target = next((item for item in self.pages[identity]["actions"]
+                           if item["id"] == data.get("action_id")), None)
+            if target is None:
                 return
             self.last_scene[identity] = sequence
         elif kind == 5 or (action == "stop" and kind != 2):
             return
         key = (identity, "power" if action == "power" and kind in (1, 4) else "value")
-        self.pending[key] = (self.revision, action, value, enabled)
+        self.pending[key] = (self.revision, action, value, enabled, target, sequence)
         if self.worker is None or self.worker.done():
             self.worker = self.hass.async_create_task(self._flush())
 
@@ -172,7 +165,7 @@ class HomeKnob:
         while self.pending:
             key = next(iter(self.pending))
             identity = key[0]
-            revision, action, value, enabled = self.pending.pop(key)
+            revision, action, value, enabled, target, sequence = self.pending.pop(key)
             async with self.lock:
                 if not self.online or revision != self.revision or load_pages(self.entry.options) != self.layout:
                     continue
@@ -180,20 +173,28 @@ class HomeKnob:
                 if not page:
                     continue
                 kind = page["kind"]
-                entity = page["entities"][value if kind == 5 else 0]
+                entity = target["entity"] if target else page["entities"][0]
                 state = self.snapshot(kind, entity)
-                if not available(state, scene=kind == 5):
+                if not available(state, scene=bool(entity and entity.startswith("scene."))):
+                    if target:
+                        self.results[identity] = [sequence, False]
+                        self.publish()
                     continue
-                command = ("scene", "turn_on", {}) if kind == 5 else service_for(kind, action, value, enabled, state)
+                command = ((entity.split(".", 1)[0], "turn_on", {}) if target
+                           else service_for(kind, action, value, enabled, state))
                 if not command:
                     continue
                 domain, service, data = command
+                accepted = False
                 try:
                     await self.hass.services.async_call(
                         domain, service, {"entity_id": entity, **data}, blocking=True)
+                    accepted = True
                 except HomeAssistantError as error:
                     _LOGGER.warning("HomeKnob action failed: %s", error)
                 finally:
+                    if target and revision == self.revision:
+                        self.results[identity] = [sequence, accepted]
                     self.publish()
 
     async def close(self):

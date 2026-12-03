@@ -1,6 +1,6 @@
 # HomeKnob Bridge
 
-HomeKnob Bridge `0.9.8-homeknob.6` 搭配 HomeKnob 韌體 `0.3.0-dev.4`。整合網域為 `homeknob`，安裝目錄為 `custom_components/homeknob`，使用 `_homeknob._tcp.local.` 發現設備，直連 TCP 埠為 8240–8247。可與原版 HomeTiles Bridge 同時運行。
+HomeKnob Bridge `0.9.8-homeknob.7` 搭配 HomeKnob 韌體 `0.3.0-dev.5`。整合網域為 `homeknob`，安裝目錄為 `custom_components/homeknob`，使用 `_homeknob._tcp.local.` 發現設備，直連 TCP 埠為 8240–8247。可與原版 HomeTiles Bridge 同時運行。
 
 ## 安裝
 
@@ -18,6 +18,6 @@ HomeKnob Bridge `0.9.8-homeknob.6` 搭配 HomeKnob 韌體 `0.3.0-dev.4`。整合
 
 管理員登入後可從側邊欄開啟 HomeKnob，選擇設備、調整頁面並批次儲存。韌體回報已套用後會顯示同步成功。管理面板是唯一的頁面設定入口，舊頁面設定自動沿用。圓形預覽數值為模板示意。
 
-場景頁可分別設定三個場景的顯示名稱，留空時採用對應 HA 實體的友善名稱。
+場景頁可排序 1 至 8 個 Scene 或 Script 動作。舊槽位的綁定及名稱會自動轉換。顯示名稱留空時採用 HA 實體的友善名稱。請搭配新版韌體使用動作 ID 與執行結果回報。
 
 HA 2026.3 以上從整合的 `brand/` 載入品牌圖示。舊版 HACS 清單可能仍顯示預設圖示。HACS 維護者確認此問題已在 HA 2026.11 的 Marketplace 修正，見 [HACS #5171](https://github.com/hacs/integration/issues/5171)。
