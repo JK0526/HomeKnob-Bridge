@@ -16,11 +16,12 @@ from .homeknob_layout import DOMAINS, LAYOUT, MAX_NAME, MAX_PAGES, NAME_GLYPHS, 
 SCHEMA_VERSION = 2
 RELOAD_MESSAGE = "面板與 Bridge 的配置版本不相容，請重新載入 Home Assistant 頁面。"
 ASSET = Path(__file__).with_name("panel.js")
+DIAL_FONT = ASSET.with_name("homeknob-dial.woff")
 
 
 def panel_metadata():
     manifest = json.loads(ASSET.with_name("manifest.json").read_text(encoding="utf-8"))
-    digest = hashlib.sha256(ASSET.read_bytes()).hexdigest()[:16]
+    digest = hashlib.sha256(ASSET.read_bytes() + DIAL_FONT.read_bytes()).hexdigest()[:16]
     return {"bridge_version": manifest["version"], "frontend_version": digest,
             "schema_version": SCHEMA_VERSION}
 
@@ -158,7 +159,10 @@ async def register(hass):
     hass.data.setdefault("homeknob", {})["panel"] = metadata
     digest = metadata["frontend_version"]
     url = f"/homeknob-assets/panel-{digest}.js"
-    await hass.http.async_register_static_paths([StaticPathConfig(url, str(ASSET), False)])
+    await hass.http.async_register_static_paths([
+        StaticPathConfig(url, str(ASSET), False),
+        StaticPathConfig(f"/homeknob-assets/dial-{digest}.woff", str(DIAL_FONT), False),
+    ])
     websocket_api.async_register_command(hass, config)
     websocket_api.async_register_command(hass, save)
     await panel_custom.async_register_panel(

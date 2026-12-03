@@ -1,5 +1,6 @@
 const schemaVersion = 2;
 const frontendVersion = new URL(import.meta.url).pathname.match(/panel-([a-f0-9]{16})\.js$/)?.[1];
+const dialFont = `HomeKnobDial-${frontendVersion}`;
 const reloadMessage = "面板與 Bridge 的配置版本不相容，請重新載入 Home Assistant 頁面。";
 const templates = ["燈光亮度", "冷氣控制", "窗簾控制", "燈光色溫", "音量控制", "場景控制"];
 const domains = ["light", "climate", "cover", "light", "media_player", "scene"];
@@ -55,6 +56,7 @@ class HomeKnobManager extends HTMLElement {
     root.innerHTML = `<style>
       :host{display:block;color:var(--primary-text-color);padding:1rem}
       main{max-width:850px;margin:auto} header{display:flex;gap:1rem;align-items:center;flex-wrap:wrap}
+      #versions{color:var(--secondary-text-color);white-space:nowrap}
       article{display:grid;grid-template-columns:minmax(145px, 24%) minmax(0,1fr);gap:1rem;padding:1rem;margin:1rem 0;border:1px solid var(--divider-color);border-radius:14px;background:var(--card-background-color)}
       label{display:grid;gap:.25rem;margin-bottom:.5rem} button,input,select{font:inherit;color:inherit;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:.55rem;max-width:100%}
       button{cursor:pointer;margin:.2rem} button:disabled{opacity:.5;cursor:default}
@@ -68,14 +70,26 @@ class HomeKnobManager extends HTMLElement {
       .dial span:first-child{top:24%;color:var(--accent)}
       .dial .caption{top:66%;color:#a7a8b0}
       .dial b{top:50%;transform:translateY(-50%);font-size:23cqw}
-      .dial.scene b{font-size:9cqw}
+      .dial.scene{box-shadow:none;background:radial-gradient(circle closest-side,black 0 94.85%,#42464f 94.85% 96.14%,black 96.14%)}
+      .dial.scene::before{inset:7.511%;mask:radial-gradient(farthest-side,transparent 88.889%,black 89%)}
+      .dial.scene::after{content:"";position:absolute;left:21.625%;top:78.375%;
+        width:4.721cqw;aspect-ratio:1;border-radius:50%;background:var(--accent);
+        transform:translate(-50%,-50%);box-shadow:56.75cqw 0 0 var(--accent);pointer-events:none}
+      .dial.scene span,.dial.scene b{font-family:${dialFont},"Noto Sans TC",sans-serif;font-weight:700;
+        left:50%;right:auto;line-height:1.25;transform:translate(-50%,-50%)}
+      .dial.scene span{width:51.502%;font-size:7.725cqw}
+      .dial.scene span:first-child{top:27.468%}
+      .dial.scene .caption{top:70.386%}
+      .dial.scene b{top:49.142%;width:68.67%;font-size:12.017cqw}
+      .dial.scene .dots{top:81.33%;transform:translateY(-50%);gap:1.502cqw}
+      .dial.scene .dots i{width:2.36cqw}
       .dots{position:absolute;top:80%;left:0;right:0;display:flex;justify-content:center;gap:1.6cqw}
       .dots i{width:2.4cqw;aspect-ratio:1;background:#42464f;border-radius:50%}
       .dots i.active{background:var(--accent)}
       @media(max-width:480px){article{grid-template-columns:1fr}.dial{width:min(65%,220px);margin:auto}}
 
-    </style><main><header><h1>HomeKnob</h1><span id="status"></span></header><p id="versions"></p><section id="body"></section><p role="status" id="result"></p></main>`;
-    root.querySelector("#versions").textContent = `Bridge ${this.data.bridge_version} · 前端 ${frontendVersion} · Schema ${schemaVersion}`;
+    </style><main><header><h1>HomeKnob</h1><span id="versions"></span><span id="status"></span></header><section id="body"></section><p role="status" id="result"></p></main>`;
+    root.querySelector("#versions").textContent = this.data.bridge_version;
     const body = root.querySelector("#body");
     const add = (parent, tag, text = "") => {
       const el = document.createElement(tag);
@@ -247,4 +261,8 @@ class HomeKnobManager extends HTMLElement {
   }
 }
 const elementName = `homeknob-manager-${frontendVersion}`;
-if (frontendVersion && !customElements.get(elementName)) customElements.define(elementName, HomeKnobManager);
+if (frontendVersion && !customElements.get(elementName)) {
+  document.fonts.add(new FontFace(dialFont, `url("/homeknob-assets/dial-${frontendVersion}.woff")`,
+    {weight: "700", display: "swap"}));
+  customElements.define(elementName, HomeKnobManager);
+}

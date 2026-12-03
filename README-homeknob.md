@@ -1,6 +1,6 @@
 # HomeKnob Bridge
 
-HomeKnob Bridge `0.9.8-homeknob.8` 搭配 HomeKnob 韌體 `0.3.0-dev.5`。整合網域為 `homeknob`，安裝目錄為 `custom_components/homeknob`，使用 `_homeknob._tcp.local.` 發現設備，直連 TCP 埠為 8240–8247。可與原版 HomeTiles Bridge 同時運行。
+HomeKnob Bridge `0.9.8-homeknob.9` 搭配 HomeKnob 韌體 `0.3.0-dev.6`。整合網域為 `homeknob`，安裝目錄為 `custom_components/homeknob`，使用 `_homeknob._tcp.local.` 發現設備，直連 TCP 埠為 8240–8247。可與原版 HomeTiles Bridge 同時運行。
 
 ## 安裝
 
@@ -22,4 +22,4 @@ HomeKnob Bridge `0.9.8-homeknob.8` 搭配 HomeKnob 韌體 `0.3.0-dev.5`。整合
 
 HA 2026.3 以上從整合的 `brand/` 載入品牌圖示。舊版 HACS 清單可能仍顯示預設圖示。HACS 維護者確認此問題已在 HA 2026.11 的 Marketplace 修正，見 [HACS #5171](https://github.com/hacs/integration/issues/5171)。
 
-管理面板會顯示 Bridge、前端及配置 Schema 版本。升級後若仍看到舊三槽畫面，請重新載入 HA 網頁。新版 Bridge 會拒絕舊面板的配置請求，保留已儲存資料。
+管理面板在 HomeKnob 標題旁顯示 Bridge 版本。升級後若仍看到舊三槽畫面，請重新載入 HA 網頁。新版 Bridge 會拒絕舊面板的配置請求，保留已儲存資料。
