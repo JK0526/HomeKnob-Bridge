@@ -1,12 +1,13 @@
 """HomeKnob local encrypted connection and per-device page bindings."""
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 
 from .homeknob import HomeKnob, base_for
 from .homeknob_layout import LAYOUT, load_pages
 from .link_runtime import LinkRuntime
 
 DOMAIN = "homeknob"
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass, config):

@@ -1,15 +1,22 @@
 {
   "domain": "homeknob",
   "name": "HomeKnob Bridge",
-  "version": "1.0.0-beta.4",
-  "documentation": "https://github.com/JK0526/HomeKnob-Bridge",
-  "issue_tracker": "https://github.com/JK0526/HomeKnob-Bridge/issues",
-  "codeowners": ["@JK0526"],
+  "codeowners": [
+    "@JK0526"
+  ],
   "config_flow": true,
+  "dependencies": [
+    "http",
+    "panel_custom",
+    "websocket_api"
+  ],
+  "documentation": "https://github.com/JK0526/HomeKnob-Bridge",
   "integration_type": "device",
   "iot_class": "local_push",
-  "zeroconf": ["_homeknob._tcp.local."],
-  "dependencies": ["panel_custom", "websocket_api"],
-
-  "requirements": []
+  "issue_tracker": "https://github.com/JK0526/HomeKnob-Bridge/issues",
+  "requirements": [],
+  "version": "1.0.0",
+  "zeroconf": [
+    "_homeknob._tcp.local."
+  ]
 }
