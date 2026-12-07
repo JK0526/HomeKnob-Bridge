@@ -7,7 +7,7 @@ const domains = ["light", "climate", "cover", "light", "media_player", "scene"];
 const colors = ["#facc15", "#38bdf8", "#4ade80", "#ff923d", "#c084fc", "#28d5c1"];
 class HomeKnobManager extends HTMLElement {
   beforeUnload = event => {
-    if (this.dirty) {
+    if (this.dirty || this.deviceDraft) {
       event.preventDefault();
       event.returnValue = "";
     }
@@ -35,10 +35,12 @@ class HomeKnobManager extends HTMLElement {
       icon.replaceChildren(...[
         [features & 16, "previous", "⏮"], [playable, "playback", playing ? "Ⅱ" : "▶"],
         [features & 32, "next", "⏭"],
-      ].filter(([supported, key]) => supported && !hidden.includes(key)).map(([, key, glyph]) => {
+      ].filter(([supported, key]) => supported && !hidden.includes(key)).map(([, key, glyph], index, buttons) => {
         const button = document.createElement("i");
         button.className = key;
         button.textContent = glyph;
+        const x = 233 + (2 * index - buttons.length + 1) * (buttons.length === 3 ? 50 : 60);
+        button.style.setProperty("--button-x", x / 466 * 100 + "%");
         return button;
       }));
     }
@@ -83,82 +85,203 @@ class HomeKnobManager extends HTMLElement {
 
   renderDevice(body, add, button) {
     const device = this.device.device;
-    const refresh = async () => {
-      this.data = await this.getConfig();
-      this.device = this.data.devices.find(item => item.id === this.device.id) || this.device;
-      return this.device.device;
+    const id = this.device.id;
+    const refresh = async () => (await this.getConfig()).devices.find(item => item.id === id);
+    const grid = add(body, "div");
+    grid.className = "device-grid";
+    const left = add(grid, "div");
+    const right = add(grid, "div");
+    const card = (parent, title) => {
+      const section = add(parent, "section");
+      section.className = "device-card";
+      add(section, "h2", title);
+      return section;
     };
-    const result = add(body, "p");
-    result.setAttribute("role", "status");
-    button(body, "重新讀取", async () => {
-      try { await refresh(); this.render(); }
-      catch (error) { result.textContent = error.message; }
-    });
-    if (!device) {
-      result.textContent = "等待設備連線及回報設定。";
-      return;
-    }
-    const inputs = {};
-    const settings = [
-      ["normal", "正常亮度 (%)", 1, 100],
-      ["standby", "待機亮度 (%)", 0, 100],
-      ["dim_after", "自動降亮度秒數（0 停用）", 0, 3600],
-      ["off_after", "自動關閉螢幕秒數（0 停用）", 0, 3600],
-    ];
-    for (const [key, label, min, max] of settings) {
-      const input = add(add(body, "label", label), "input");
-      input.type = "number";
-      input.min = min; input.max = max; input.step = 1;
-      input.value = device[key];
-      inputs[key] = input;
-    }
-    const remember = add(add(body, "label", "記憶上次使用頁面"), "input");
-    remember.type = "checkbox";
-    remember.checked = device.remember;
-    button(body, "儲存設備設定", async event => {
-      const trigger = event.currentTarget;
-      if (Object.values(inputs).some(input => !input.value || !input.checkValidity())) {
-        result.textContent = "請輸入有效的亮度與時間。";
-        return;
-      }
-      const values = Object.fromEntries(Object.entries(inputs).map(([key,input]) => [key, input.valueAsNumber]));
-      values.remember = remember.checked;
-      trigger.disabled = true;
+    const bar = add(body, "footer");
+    bar.className = "savebar";
+    const status = add(bar, "span", "沒有未儲存修改");
+    status.setAttribute("role", "status");
+    const report = (state, message) => {
+      status.dataset.state = state;
+      status.textContent = message;
+    };
+    const reload = button(bar, "重新讀取", async () => {
+      if (this.deviceDraft && !confirm("放棄未儲存的設備設定？")) return;
+      reload.disabled = true;
       try {
-        const reply = await this.client.callWS({type:"homeknob/device_save", device:this.device.id,
-          schema_version:schemaVersion, revision:device.revision, settings:values});
-        result.textContent = "等待旋鈕確認";
-        for (let attempt = 0; attempt < 12 && result.isConnected; ++attempt) {
-          await new Promise(resolve => setTimeout(resolve, 350));
-          const observed = await refresh();
-          if (!observed || observed.revision === device.revision) continue;
-          if (observed.revision !== reply.revision ||
-              Object.entries(values).some(([key,value]) => observed[key] !== value)) {
-            result.textContent = "設備設定已變更，請重新讀取。";
-            return;
-          }
-          this.render();
-          this.shadowRoot.querySelector("#result").textContent = "旋鈕已套用並保存設備設定";
-          return;
-        }
-        result.textContent = "尚未收到旋鈕確認，請重新讀取。";
+        const current = await refresh();
+        if (!status.isConnected) return;
+        if (!current) throw new Error("找不到設備。");
+        this.device = current;
+        this.deviceDraft = null;
+        this.render();
       } catch (error) {
         if (error.code === "schema_mismatch") this.showError(error);
-        else result.textContent = error.message;
+        else report("error", "讀取失敗：" + error.message);
       } finally {
-        trigger.disabled = false;
+        reload.disabled = false;
       }
     });
-    add(body, "h2", "診斷資訊");
-    const list = add(body, "dl");
-    for (const [key, label, unit] of [
-      ["firmware","韌體版本",""], ["ip","IP 位址",""], ["rssi","Wi-Fi RSSI"," dBm"],
-      ["uptime","運行時間"," 秒"], ["heap","可用 Heap"," bytes"], ["min_heap","最低內部 Heap"," bytes"], ["psram","可用 PSRAM"," bytes"],
-      ["flash","Flash 容量"," bytes"], ["app","韌體占用"," bytes"],
-    ]) {
-      add(list,"dt",label);
-      add(list,"dd",device[key] == null ? "—" : String(device[key]) + unit);
+    if (!device) {
+      report("idle", "等待設備連線及回報設定。");
+      return;
     }
+
+    const inputs = {};
+    const brightness = card(left, "螢幕亮度");
+    add(brightness, "p", "待機亮度不可高於正常亮度。").className = "device-hint";
+    const sleep = card(left, "休眠設定");
+    add(sleep, "p", "0 表示停用。兩項皆啟用時，先降低亮度再關閉螢幕。").className = "device-hint";
+    const preference = card(left, "使用偏好");
+    const base = this.deviceDraft?.base ?? device;
+    const saved = this.deviceDraft?.values ?? device;
+    for (const [key, name, min, max, unit, parent] of [
+      ["normal", "正常亮度", 1, 100, "%", brightness],
+      ["standby", "待機亮度", 0, 100, "%", brightness],
+      ["dim_after", "自動降低亮度", 0, 3600, "秒", sleep],
+      ["off_after", "自動關閉螢幕", 0, 3600, "秒", sleep],
+    ]) {
+      const row = add(parent, "div");
+      row.className = "device-setting";
+      const label = add(row, "label", name);
+      label.htmlFor = "device-" + key;
+      const controls = add(row, "div");
+      controls.className = "device-inputs";
+      const slider = unit === "%" ? add(controls, "input") : null;
+      if (slider) {
+        slider.type = "range";
+        slider.min = min; slider.max = max; slider.step = 1;
+        slider.value = saved[key];
+        slider.setAttribute("aria-label", name + "百分比");
+      }
+      const number = add(controls, "input");
+      number.id = label.htmlFor;
+      number.type = "number";
+      number.min = min; number.max = max; number.step = 1;
+      number.value = saved[key];
+      add(controls, "span", unit).className = "device-unit";
+      inputs[key] = number;
+      number.oninput = () => {
+        if (slider && number.value && number.validity.valid) slider.value = number.value;
+        updateDraft();
+      };
+      if (slider) slider.oninput = () => {
+        number.value = slider.value;
+        updateDraft();
+      };
+    }
+    const preferenceLabel = add(preference, "label", "記憶上次使用頁面");
+    preferenceLabel.className = "device-toggle";
+    const remember = add(preferenceLabel, "input");
+    remember.type = "checkbox";
+    remember.checked = saved.remember;
+    remember.onchange = () => updateDraft();
+
+    const bytes = value => {
+      if (!Number.isFinite(value) || value < 0) return "—";
+      if (value < 1024) return value.toLocaleString("zh-TW") + " B";
+      const unit = value >= 1024 ** 2 ? "MiB" : "KiB";
+      return (value / (unit === "MiB" ? 1024 ** 2 : 1024)).toLocaleString("zh-TW", {maximumFractionDigits: 2}) + " " + unit;
+    };
+    const uptime = seconds => {
+      if (!Number.isInteger(seconds) || seconds < 0) return "—";
+      return [[86400, "天"], [3600, "小時"], [60, "分"], [1, "秒"]]
+        .map(([scale, unit], index) => {
+          const value = Math.floor(seconds / scale);
+          seconds %= scale;
+          return value || index === 3 ? value + " " + unit : "";
+        }).filter(Boolean).join(" ");
+    };
+    const details = (title, rows) => {
+      const section = card(right, title);
+      const list = add(section, "dl");
+      for (const [label, value] of rows) {
+        add(list, "dt", label);
+        add(list, "dd", value ?? "—");
+      }
+      return section;
+    };
+    details("設備資訊", [
+      ["韌體版本", device.firmware], ["IP 位址", device.ip],
+      ["Wi-Fi RSSI", Number.isFinite(device.rssi) ? device.rssi + " dBm" : "—"],
+      ["運行時間", uptime(device.uptime)],
+    ]);
+    details("記憶體資訊", [
+      ["可用 Heap", bytes(device.heap)], ["最低內部 Heap", bytes(device.min_heap)],
+      ["可用 PSRAM", bytes(device.psram)],
+    ]);
+    // The supported HomeKnob uses the 9 MiB factory App partition in firmware/partitions.csv.
+    const appCapacity = 9 * 1024 ** 2;
+    const appKnown = Number.isFinite(device.app) && device.app > 0 && device.app <= appCapacity;
+    const used = appKnown ? (100 * device.app / appCapacity).toFixed(1) + "%" : "—";
+    const storage = details("儲存空間", [
+      ["Flash 容量", bytes(device.flash)], ["韌體占用", bytes(device.app)],
+      ["App 分割區使用率", appKnown ? used + " · " + bytes(appCapacity) : "—"],
+    ]);
+    if (appKnown) {
+      const progress = add(storage, "progress");
+      progress.max = appCapacity;
+      progress.value = device.app;
+      progress.setAttribute("aria-label", "App 分割區使用率");
+    }
+
+    let busy = false;
+    const save = button(bar, "儲存並同步", async () => {
+      if (Object.values(inputs).some(input => !input.value || !input.checkValidity())) {
+        report("error", "儲存失敗：請輸入有效的亮度與時間。");
+        return;
+      }
+      const values = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.valueAsNumber]));
+      values.remember = remember.checked;
+      busy = true;
+      for (const field of grid.querySelectorAll("input")) field.disabled = true;
+      save.disabled = reload.disabled = true;
+      report("sync", "同步中，等待旋鈕確認");
+      try {
+        const reply = await this.client.callWS({type:"homeknob/device_save", device:id,
+          schema_version:schemaVersion, revision:base.revision, settings:values});
+        for (let attempt = 0; attempt < 12 && status.isConnected; ++attempt) {
+          await new Promise(resolve => setTimeout(resolve, 350));
+          if (!status.isConnected) return;
+          const current = await refresh();
+          if (!status.isConnected) return;
+          const observed = current?.device;
+          if (!observed || observed.revision === base.revision) continue;
+          if (observed.revision !== reply.revision ||
+              Object.entries(values).some(([key,value]) => observed[key] !== value)) {
+            report("error", "同步失敗：設備設定已變更，請重新讀取。");
+            return;
+          }
+          this.device = current;
+          this.deviceDraft = null;
+          this.render();
+          const result = this.shadowRoot.querySelector(".device-grid + .savebar [role=status]");
+          result.dataset.state = "success";
+          result.textContent = "已同步，旋鈕已保存設定。";
+          return;
+        }
+        report("error", "同步失敗：尚未收到旋鈕確認，請重新讀取。");
+      } catch (error) {
+        if (error.code === "schema_mismatch") this.showError(error);
+        else report("error", "儲存失敗：" + error.message);
+      } finally {
+        busy = false;
+        for (const field of grid.querySelectorAll("input")) field.disabled = false;
+        reload.disabled = false;
+        save.disabled = !this.deviceDraft || !this.device.online;
+      }
+    });
+    save.className = "primary";
+    const updateDraft = () => {
+      const values = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value]));
+      values.remember = remember.checked;
+      const modified = Object.entries(values).some(([key, value]) => value !==
+        (typeof base[key] === "number" ? String(base[key]) : base[key]));
+      this.deviceDraft = modified ? {base, values} : null;
+      save.disabled = busy || !modified || !this.device.online;
+      report(modified ? "dirty" : "idle", modified ? "有未儲存修改" : "沒有未儲存修改");
+    };
+    updateDraft();
   }
 
   features(kind, entity) {
@@ -189,6 +312,8 @@ class HomeKnobManager extends HTMLElement {
     this.hasChanges = value;
     const draft = this.shadowRoot?.querySelector("#draft");
     if (draft) draft.textContent = value ? "有未儲存修改" : "沒有未儲存修改";
+    const save = this.shadowRoot?.querySelector("#save-pages");
+    if (save) save.disabled = !value;
   }
 
   pageName(page) {
@@ -202,75 +327,113 @@ class HomeKnobManager extends HTMLElement {
   render() {
     const root = this.shadowRoot;
     root.innerHTML = `<style>
-      :host{container-type:inline-size;display:block;color:var(--primary-text-color);padding:1rem}
-      main{max-width:1400px;margin:auto} header{display:flex;gap:1rem;align-items:center;flex-wrap:wrap}
-      .device-picker{display:flex;align-items:center;gap:.75rem}
+      :host{container-type:inline-size;display:block;color:var(--primary-text-color);padding:clamp(.75rem,2cqw,1.5rem);
+        --hk-accent:var(--primary-color);--hk-card:var(--card-background-color,var(--primary-background-color));
+        --hk-surface:var(--secondary-background-color,var(--primary-background-color))}
+      main{max-width:1160px;margin:auto} header{display:flex;gap:.85rem;align-items:center;flex-wrap:wrap}
+      h1{font-size:1.65rem;margin:.45rem 0}.device-picker{display:flex;align-items:center;gap:.75rem;margin:.65rem 0 1rem}
+      .tabs{display:flex;gap:4px;width:fit-content;background:var(--hk-surface);padding:4px;border-radius:12px}
+      .tabs button{margin:0;border:0;background:transparent;font-weight:600}
+      .tabs button[aria-pressed=true]{color:var(--hk-accent);background:var(--hk-card)}
       .device-picker select{width:min(240px,65%);min-width:0}
       .fields .feature{display:flex;align-items:center;gap:.5rem;flex-direction:row-reverse;justify-content:flex-end}
-      .layout h2{font-size:1.1rem;margin:0 0 1rem}
-      .savebar span{margin-right:.75rem}
-      #versions{color:var(--secondary-text-color);white-space:nowrap}
-      .layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:14px;margin:1rem 0}
-      .list,.fields,.preview{min-width:0;padding:16px;border:1px solid var(--divider-color);
-        border-radius:14px;background:var(--card-background-color);overflow-wrap:anywhere}
+      .layout h2,.device-card h2{font-size:1.06rem;margin:0 0 1rem;font-weight:650}
+      #versions,#status,.device-hint,.device-unit{color:var(--secondary-text-color)}
+      #versions{white-space:nowrap;font-size:.85rem}
+      .layout{display:grid;grid-template-columns:220px minmax(0,1fr);gap:14px;margin:1rem 0}
+      .list,.fields,.preview,.device-card{min-width:0;padding:16px;border-radius:14px;
+        background:var(--hk-card);overflow-wrap:anywhere}
       .list button{display:block;width:100%;margin:4px 0;text-align:left}
-      .list button[aria-current=true]{background:var(--secondary-background-color);border-color:var(--primary-color)}
+      .list button[aria-current=true]{background:var(--hk-surface);border-color:var(--hk-accent)}
       .list small,.preview small{display:block;color:var(--secondary-text-color)}
       .fields input:not([type=checkbox]),.fields select{box-sizing:border-box;width:100%;min-width:0}
       .savebar p:empty{display:none}
-      .savebar{position:sticky;bottom:0;background:var(--card-background-color);padding:8px;border-top:1px solid var(--divider-color);z-index:1}
+      .savebar{position:sticky;bottom:0;display:flex;align-items:center;justify-content:flex-end;gap:.5rem;
+        flex-wrap:wrap;background:var(--hk-card);padding:.75rem;border-top:1px solid var(--divider-color);border-radius:12px;z-index:2}
+      .savebar span{margin-inline-end:auto;color:var(--secondary-text-color);font-size:.9rem}
+      .savebar [data-state=success]{color:var(--success-color,var(--hk-accent))}
+      .savebar [data-state=error]{color:var(--error-color)}
+      .savebar [data-state=dirty],.savebar [data-state=sync]{color:var(--hk-accent)}
+      .savebar p{flex-basis:100%;margin:0}
       .mobile-back{display:none}
-      article{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,320px);gap:14px}
-      label{display:grid;gap:.25rem;margin-bottom:.5rem} button,input,select{font:inherit;color:inherit;background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:8px;padding:.55rem;max-width:100%}
-      button{cursor:pointer;margin:.2rem} button:disabled{opacity:.5;cursor:default}
-      .dial{container-type:inline-size;position:relative;width:100%;max-width:250px;aspect-ratio:1;
-        background:#050505;color:white;border-radius:50%;box-shadow:inset 0 0 0 2px #42464f;text-align:center}
-      .dial::before{content:"";position:absolute;inset:8.37%;border-radius:50%;
-        background:conic-gradient(from 225deg,var(--accent) 0 var(--progress),#252a33 var(--progress) 270deg,transparent 270deg);
-        mask:radial-gradient(farthest-side,transparent 95%,black 96%)}
-      .dial span,.dial b{position:absolute;left:18%;right:18%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.1}
-      .dial span{font-size:7.73cqw;font-weight:700}
-      .dial span:first-child{top:16.5%;color:#fff}
-      .dial .caption{top:70%;color:#a3a3a3}
-      .dial .media-icons{top:74%;left:15%;right:15%;display:flex;align-items:center;justify-content:space-evenly;
+      article{display:grid;grid-template-columns:minmax(0,1fr) minmax(225px,285px);gap:14px}
+      label{display:grid;gap:.35rem;margin-bottom:.65rem}
+      button,input:not([type=checkbox],[type=range]),select{box-sizing:border-box;min-height:40px;font:inherit;color:inherit;
+        background:var(--hk-card);border:1px solid var(--divider-color);border-radius:9px;padding:.5rem .7rem;max-width:100%}
+      button{cursor:pointer;margin:.15rem} button:disabled{opacity:.47;cursor:default}
+      button.primary{background:var(--hk-accent);border-color:transparent;color:var(--text-primary-color,#fff);font-weight:650}
+      button.danger{color:var(--error-color);border-color:currentColor}
+      :is(button,input,select):focus-visible{outline:2px solid var(--hk-accent);outline-offset:2px}
+      .device-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:1rem 0}
+      .device-grid>div{display:grid;gap:14px;align-content:start;min-width:0}
+      .device-card{padding:clamp(14px,2cqw,22px)}
+      .device-hint{margin:-.48rem 0 .9rem;font-size:.86rem}
+      .device-setting+.device-setting{margin-top:.9rem}
+      .device-inputs{display:flex;gap:.6rem;align-items:center}
+      .device-inputs input[type=range]{flex:1;min-width:0;accent-color:var(--hk-accent)}
+      .device-inputs input[type=number]{width:6rem;font-variant-numeric:tabular-nums}
+      .device-unit{min-width:1.2rem;font-size:.87rem}
+      .device-toggle{display:flex;align-items:center;justify-content:space-between;margin:0}
+      .device-toggle input{accent-color:var(--hk-accent);width:1.1rem;height:1.1rem}
+      .device-card dl{margin:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.7rem .75rem}
+      .device-card dt{color:var(--secondary-text-color)}
+      .device-card dd{margin:0;text-align:end;font-variant-numeric:tabular-nums}
+      .device-card progress{width:100%;height:.48rem;margin-top:.9rem;display:block;border:0;border-radius:99px;
+        overflow:hidden;accent-color:var(--hk-accent);background:var(--hk-surface)}
+      .device-card progress::-webkit-progress-bar{background:var(--hk-surface)}
+      .device-card progress::-webkit-progress-value{background:var(--hk-accent);border-radius:99px}
+      .device-card progress::-moz-progress-bar{background:var(--hk-accent)}
+      .dial{container-type:inline-size;position:relative;width:100%;max-width:250px;aspect-ratio:1;color:white;text-align:center}
+      .dial>svg{position:absolute;inset:0;width:100%;height:100%}
+      .dial .arc{stroke:var(--accent)}
+      .dial .arc-base{opacity:.22}
+      .dial.off .arc-base{stroke:#292929}
+      .dial.warm .arc-value{stroke:#ffce90}
+      .dial.warm b{color:#ffdfaf}
+      .dial.secondary .arc{display:none}
+      .dial .secondary-arc{display:none;stroke:#38bdf8;opacity:.25}
+      .dial.secondary .secondary-arc{display:block}
+      .dial span,.dial b{position:absolute;left:18%;right:18%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.1;
+        font-family:${dialFont},"Noto Sans TC",sans-serif}
+      .dial span{font-size:7.3cqw;font-weight:700}
+      .dial span:first-of-type{top:16.7%;color:#fff;font-size:7.725cqw}
+      .dial .caption{top:70%;color:var(--accent)}
+      .dial:is(.offline,.off,.secondary) .caption{color:#a3a3a3}
+      .dial .media-icons{top:73.82%;left:0;right:0;display:flex;align-items:center;justify-content:center;gap:6.4cqw;
         transform:translateY(-50%);color:var(--accent);font-size:6cqw}
-      .media-icons i{font-style:normal;display:grid;place-items:center;width:14.6cqw;aspect-ratio:1;background:#23182d;border-radius:50%}
-      .media-icons .playback{width:16.7cqw}
-      .dial .sub{top:32%;font-size:6cqw;color:#a3a3a3}
-      .dial .pill{left:20.6%;right:20.6%;height:14%;padding-top:3%;box-sizing:border-box;border-radius:100px;background:#252a33}
-      .dial .entry-pill{left:23.39%;right:23.39%;padding-inline:1cqw 5.75cqw}
-      .dial .entry-pill::after{content:attr(data-arrow);position:absolute;right:1.75cqw}
-      .dial b.text{font-size:12cqw}
+      .media-icons i{position:absolute;top:50%;left:var(--button-x);transform:translate(-50%,-50%);
+        font-style:normal;display:grid;place-items:center;width:14.592cqw;aspect-ratio:1;background:#21182c;border-radius:50%}
+      .dial .media-icons{height:16.738cqw}
+      .media-icons .playback{width:16.738cqw;background:#4a2c64;color:#e9d5ff}
+      .dial .sub{top:32.2%;font-size:6cqw;color:#a3a3a3;font-weight:400}
+      .dial .entry-pill{top:67.597%;left:23.39%;right:23.39%;height:13.948%;display:block;
+        box-sizing:border-box;border-radius:6.867cqw;padding:2.65cqw 5.75cqw 0 1cqw;
+        background:color-mix(in srgb,var(--accent) 12.55%,#050505);font-size:6.867cqw}
+      .dial .entry-pill::after{content:"";position:absolute;top:42%;left:92%;width:1.8cqw;height:1.8cqw;
+        border:solid currentColor;border-width:0 .75cqw .75cqw 0;border-radius:.15cqw;transform:rotate(-45deg)}
+      .dial .entry-pill[data-arrow="‹"]::after{transform:rotate(135deg)}
+      .dial b.text{font-size:18.45cqw}
+      .dial.off b{color:#737373}
       .preview .dial{margin:14px auto;max-width:320px}
-      .preview-grid{position:absolute;inset:31% 18% 22%;display:grid;grid-template-columns:1fr 1fr;gap:6%}
-      .preview-grid i{border-radius:12px;background:#153144;display:grid;place-items:center;font:700 6cqw sans-serif;overflow:hidden}
+      .preview-grid{position:absolute;inset:30.69% 18.88% 30.69%;display:grid;grid-template-columns:1fr 1fr;gap:2.146cqw}
+      .preview-grid i{border-radius:4.94cqw;background:#14212a;display:grid;place-items:center;font:700 7.51cqw sans-serif;
+        color:#d1d5db;border:.43cqw solid #25343b;overflow:hidden}
       .preview-grid i:last-child:nth-child(odd){grid-column:1/-1;justify-self:center;width:48%}
-      .preview-grid.menu{inset:31% 16% 30%;grid-template-columns:1fr}
-      .preview-grid.menu i:last-child:nth-child(odd){width:100%}
-      .dial b{top:51%;left:13%;right:13%;transform:translateY(-50%);font-size:23cqw}
-      .dial b.kelvin{font-size:20cqw}
-      .dial b small{display:inline;color:inherit;font-size:.4em}
-      .dial .dots{top:86%;}
-      .dial.scene{background:none;box-shadow:none}
-      .dial.scene::before{display:none}
-      .scene svg{z-index:0;position:absolute;inset:0;width:100%;height:100%}
-      .scene .scene-arc{stroke:var(--accent)}
-      .scene.offline .scene-arc{opacity:.22}
-      .dial.scene span,.dial.scene b{z-index:1;font-family:${dialFont},"Noto Sans TC",sans-serif}
-      .dial.scene span:first-child{top:17.5%;font-size:7.725cqw}
-      .dial.scene .sub{top:33.1%;font-size:5.58cqw;font-weight:400}
-      .dial.scene .caption{top:70%;color:var(--accent);font-size:7.3cqw}
-      .dial.scene.offline .caption{color:#a3a3a3}
+      .preview-grid.menu{inset:31.55% 16.31% 30.26%;grid-template-columns:1fr}
+      .preview-grid.menu i{background:#10232d;border:0}
+      .preview-grid.menu i:last-child:nth-child(odd){width:100%;max-height:17.6cqw;align-self:center}
+      .dial b{top:51%;left:13%;right:13%;transform:translateY(-50%);font-size:23.605cqw}
+      .dial b.kelvin{font-size:20.6cqw}
+      .dial b small{display:inline;color:inherit;font-size:.346em}
+      .dial b.kelvin small{font-size:.396em}
+      .dial.scene .sub{top:33.1%;font-size:5.58cqw}
       .dial.scene b{top:49.1%;left:15.65%;right:15.65%;font-size:12.017cqw}
-      .dial.scene .dots{top:86.91%;transform:translateY(-50%);gap:2.146cqw}
-      .dial.scene .dots i{width:2.146cqw;background:#333}
-      .dial.scene .dots i.active{background:var(--accent)}
-      .dots{position:absolute;top:86%;left:0;right:0;display:flex;justify-content:center;gap:1.6cqw}
-      .dots i{width:2.4cqw;aspect-ratio:1;background:#42464f;border-radius:50%}
+      .dots{position:absolute;top:86.91%;transform:translateY(-50%);left:0;right:0;display:flex;justify-content:center;gap:2.146cqw}
+      .dots i{width:2.146cqw;aspect-ratio:1;background:#333;border-radius:50%}
       .dots i.active{background:var(--accent)}
       @container (max-width:999px){article{grid-template-columns:minmax(0,1fr)}}
       @container (max-width:649px){
-        .layout{grid-template-columns:minmax(0,1fr)}
+        .layout,.device-grid{grid-template-columns:minmax(0,1fr)}
         .layout:not(.editing) article,.layout.editing .list{display:none}
         .mobile-back{display:inline-block}
       }
@@ -304,7 +467,8 @@ class HomeKnobManager extends HTMLElement {
     }
     root.querySelector("#status").textContent = this.device.online ? "● 已連線" : "○ 未連線";
     select(body, "設備", this.data.devices.map(d => [d.id, d.name]), this.device.id, id => {
-      if (!this.dirty || confirm("放棄目前未儲存的修改？")) {
+      if (!(this.dirty || this.deviceDraft) || confirm("放棄目前未儲存的修改？")) {
+        this.deviceDraft = null;
         this.mobileEdit = false;
         this.selectedPage = null;
         this.device = this.data.devices.find(d => d.id === id);
@@ -315,8 +479,13 @@ class HomeKnobManager extends HTMLElement {
     }).parentElement.className = "device-picker";
     const redraw = () => { this.dirty = true; this.render(); };
     const tabs = add(body, "nav");
-    button(tabs, "控制頁面", () => { this.deviceTab = false; this.render(); }, !this.deviceTab);
-    button(tabs, "設備設定", () => { this.deviceTab = true; this.render(); }, this.deviceTab);
+    tabs.className = "tabs";
+    for (const [title, deviceTab] of [["控制頁面", false], ["設備設定", true]]) {
+      const tab = button(tabs, title, () => {
+        if (Boolean(this.deviceTab) !== deviceTab) { this.deviceTab = deviceTab; this.render(); }
+      });
+      tab.setAttribute("aria-pressed", String(Boolean(this.deviceTab) === deviceTab));
+    }
     if (this.deviceTab) {
       this.renderDevice(body, add, button);
       return;
@@ -369,14 +538,19 @@ class HomeKnobManager extends HTMLElement {
       dial.style.setProperty("--accent", colors[page.kind]);
       const title = add(dial, "span");
       const value = add(dial, "b", ["75%", "26°", "50%", "3000K", "35%", "回家"][page.kind]);
-      dial.style.setProperty("--progress", [202.5, 162, 135, 72, 94.5, 270][page.kind] + "deg");
       dial.classList.toggle("scene", page.kind === 5);
-      if (page.kind === 5) {
-        dial.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 466 466" aria-hidden="true">' +
-          '<circle cx="233" cy="233" r="231" fill="#35363a"/><circle cx="233" cy="233" r="218" fill="#050505"/>' +
-          '<path class="scene-arc" d="M98.65 367.35 A190 190 0 1 1 367.35 367.35" ' +
-          'fill="none" stroke-width="8" stroke-linecap="round"/></svg>');
-      }
+      const dialPath = "M98.65 367.35 A190 190 0 1 1 367.35 367.35";
+      dial.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 466 466" aria-hidden="true">' +
+        '<circle cx="233" cy="233" r="231" fill="#35363a"/><circle cx="233" cy="233" r="218" fill="#050505"/>' +
+        '<g fill="none" stroke-width="8" stroke-linecap="round">' +
+        '<path class="arc arc-base" d="' + dialPath + '"/>' +
+        '<path class="arc arc-value" pathLength="270" d="' + dialPath + '"/></g>' +
+        '<circle class="secondary-arc" cx="233" cy="233" r="196" fill="none" stroke-width="7"/></svg>');
+      const progressArc = dial.querySelector(".arc-value");
+      const setArc = amount => {
+        progressArc.style.display = amount ? "" : "none";
+        progressArc.setAttribute("stroke-dasharray", amount + " 270");
+      };
       let slot = 0;
       const caption = add(dial, "span");
       caption.className = "caption";
@@ -412,6 +586,7 @@ class HomeKnobManager extends HTMLElement {
             return state && state !== "unavailable" && (state !== "unknown" || action.entity.startsWith("scene."));
           });
           dial.classList.toggle("offline", !online);
+          setArc(online ? 270 : 0);
           caption.textContent = online ? "按壓執行" : "未連線";
           dots.replaceChildren(...this.pages.filter(item => item.enabled).map(item => {
             const dot = document.createElement("i");
@@ -459,8 +634,6 @@ class HomeKnobManager extends HTMLElement {
             page.caption || (has("cct") ? "色溫 3000K" : page.kind === 0 ? "已開啟" :
               page.kind === 1 ? "冷房 · 自動" : page.kind === 2 ? (flags & 8 ? "按壓停止" : "左關 · 右開") :
               page.kind === 4 && userFeatures.length ? "" : fallback[page.kind]);
-          caption.classList.toggle("pill", secondary || variant === "cct" ||
-            variant === "main" && (has("cct") || has("mode") || has("fan")));
           const entryPill = variant === "cct" ||
             variant === "main" && (has("cct") || has("mode") || has("fan"));
           caption.classList.toggle("entry-pill", entryPill);
@@ -476,8 +649,12 @@ class HomeKnobManager extends HTMLElement {
             if (variant !== "menu") title.textContent = variant === "mode" ? "運轉模式" : "風量設定";
             for (const item of items.slice(0, 4)) add(grid, "i", labels[item] || item);
           } else caption.style.top = "";
-          dial.style.setProperty("--progress", variant === "main" && coverPosition && !switchOnly ?
-            [216, 162, 162, 72, 94.5][page.kind] + "deg" : variant === "cct" ? "72deg" : "0deg");
+          dial.classList.toggle("secondary", secondary);
+          dial.classList.toggle("offline", variant === "offline");
+          dial.classList.toggle("off", variant === "off");
+          dial.classList.toggle("warm", variant === "cct" || page.kind === 3);
+          setArc(variant === "main" && coverPosition && !switchOnly ?
+            [216, 162, 162, 72, 94.5][page.kind] : variant === "cct" ? 67.5 : 0);
           dots.replaceChildren(...this.pages.filter(item => item.enabled && !secondary).map(item => {
             const dot = document.createElement("i");
             dot.classList.toggle("active", item.id === page.id);
@@ -544,7 +721,7 @@ class HomeKnobManager extends HTMLElement {
               redraw();
             }, next < 0 || next >= page.actions.length);
           }
-          button(fields, "刪除動作", () => { page.actions.splice(index, 1); redraw(); }, page.actions.length === 1);
+          button(fields, "刪除動作", () => { page.actions.splice(index, 1); redraw(); }, page.actions.length === 1).className = "danger";
         });
         button(fields, "新增動作", () => {
           page.actions.push({id: this.newId(), name: "", entity: null});
@@ -582,7 +759,7 @@ class HomeKnobManager extends HTMLElement {
       }
       button(fields, "刪除", () => {
         if (confirm("確定刪除此頁面？")) { this.pages.splice(index, 1); redraw(); }
-      });
+      }).className = "danger";
       preview();
     });
     const bar = add(body, "footer");
@@ -592,7 +769,7 @@ class HomeKnobManager extends HTMLElement {
     button(bar, "取消修改／重新載入", () => {
       if (!this.dirty || confirm("放棄目前未儲存的修改？")) this.load();
     });
-    button(bar, "儲存並同步", async event => {
+    const savePages = button(bar, "儲存並同步", async event => {
       const result = root.querySelector("#result");
       event.currentTarget.disabled = true;
       try {
@@ -619,11 +796,12 @@ class HomeKnobManager extends HTMLElement {
           return;
         }
         (root.querySelector("#result") || result).textContent = error.message;
-        root.querySelectorAll("main button").forEach(el => {
-          if (el.textContent === "儲存並同步") el.disabled = false;
-        });
+        const save = root.querySelector("#save-pages");
+        if (save) save.disabled = !this.dirty;
       }
-    });
+    }, !this.dirty);
+    savePages.id = "save-pages";
+    savePages.className = "primary";
   }
 }
 const elementName = `homeknob-manager-${frontendVersion}`;
