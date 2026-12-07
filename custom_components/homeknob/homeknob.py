@@ -11,10 +11,11 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_state_change_event
 
 from .homeknob_controls import (
-    READY, UNBOUND, UNAVAILABLE, available, page_state, service_for,
+    READY, UNBOUND, UNAVAILABLE, PREVIOUS, NEXT, PLAYBACK, available, page_state, service_for,
+    CLIMATE_LABELS, climate_options, climate_token,
 )
 
-from .homeknob_layout import NAME_GLYPHS, load_pages
+from .homeknob_layout import NAME_GLYPHS, TEMPLATES, load_pages
 
 _LOGGER = logging.getLogger(__name__)
 KIND = "homeknob"
@@ -41,10 +42,13 @@ class HomeKnob:
         self.broker = broker
         self.base = base_for(entry.data.get("device_id"))
         self.pages = {}
+        self.entity_names = {}
+        self.published_names = {}
         self.revision = ""
         self.applied_revision = ""
         self.online = False
         self.device = None
+        self.control_schema = 0
         self.lock = asyncio.Lock()
         self.pending = {}
         self.last_scene = {}
@@ -74,7 +78,7 @@ class HomeKnob:
         self.layout = load_pages(self.entry.options)
         self.pages = {page["id"]: page for page in self.layout if page["enabled"]}
         self._reset()
-        tracked = sorted({entity for page in self.pages.values()
+        tracked = sorted({entity for page in self.layout
                           for entity in self.targets(page) if entity})
         self.untrack = (async_track_state_change_event(self.hass, tracked, self._state_changed)
                         if tracked else lambda: None)
@@ -100,14 +104,22 @@ class HomeKnob:
         revision = data.get("revision")
         if type(revision) is not int or not 1 <= revision <= 0xFFFFFFFF:
             return
+        schema = 1 if type(data.get("control_schema")) is int and data["control_schema"] == 1 else 0
+        schema_changed = self.control_schema != schema
+        self.control_schema = schema
         self.device = {key: data[key] for key in (*DEVICE_FIELDS, "revision")}
-        for key in ("firmware", "ip", "rssi", "uptime", "heap", "psram", "flash", "app"):
+        for key in ("firmware", "ip", "rssi", "uptime", "heap", "min_heap", "psram", "flash", "app"):
             value = data.get(key)
             if type(value) is int or isinstance(value, str) and len(value) <= 40:
                 self.device[key] = value
 
+        if schema_changed:
+            self._reset()
+            self.publish()
+
     def _connected(self, topic, payload, retained):
         self.online = payload == b"1"
+        self.control_schema = 0
         self.device = None
         self._reset()
         if self.online:
@@ -132,7 +144,22 @@ class HomeKnob:
     def display_name(label):
         return "".join(ch if ch in NAME_GLYPHS else "?" for ch in label[:24])
 
+    def entity_name(self, entity):
+        state = self.hass.states.get(entity)
+        if available(state):
+            self.entity_names[entity] = state.attributes.get("friendly_name") or entity
+        return self.display_name(self.entity_names.get(entity, entity))
+
+    def page_name(self, page):
+        kind = page["kind"]
+        entity = page["entities"][0] if kind != 5 else None
+        return page["name"] or (self.entity_name(entity) if entity else TEMPLATES[kind])
+
     def publish(self):
+        names = {identity: self.page_name(page) for identity, page in self.pages.items()}
+        if names != self.published_names:
+            self._reset()
+            self.published_names = names
         layout = []
         for identity, page in self.pages.items():
             kind = page["kind"]
@@ -144,17 +171,38 @@ class HomeKnob:
                     label = action["name"] or getattr(state, "name", "") or entity or "未綁定"
                     status = UNBOUND if not entity else READY if available(state, scene=entity.startswith("scene.")) else UNAVAILABLE
                     actions.append([action["id"], self.display_name(label), status])
-                layout.append([identity, kind, page["name"], [1, 1, 1, -1], "",
+                layout.append([identity, kind, names[identity], [1, 1, 1, -1], "",
                                None, None, actions, self.results.get(identity)])
                 continue
             entity = page["entities"][0]
             state = self.snapshot(kind, entity)
-            caption = self.display_name(page.get("caption") or getattr(state, "name", ""))
-            layout.append([identity, kind, page["name"], page_state(kind, entity, state), caption])
+            caption = page["caption"]
+            if not caption and self.control_schema == 0:
+                caption = self.display_name(getattr(state, "name", ""))
+            raw = page_state(kind, entity, state, advanced=self.control_schema == 1)
+            value, advanced = raw if isinstance(raw, tuple) else (raw, 0)
+            hidden = page.get("hidden", ())
+            if "previous" in hidden:
+                advanced &= ~PREVIOUS
+            if "next" in hidden:
+                advanced &= ~NEXT
+            if self.control_schema == 1 and kind == 4 and "playback" in hidden and len(value) > 8:
+                value[8] &= ~PLAYBACK
+            cct = page_state(3, entity, state) if self.control_schema == 1 and kind == 0 and "cct" not in hidden else None
+            climate = None
+            if self.control_schema == 1 and kind == 1 and available(state):
+                climate = []
+                for action, current in (("mode", state.state), ("fan", state.attributes.get("fan_mode"))):
+                    options = climate_options(state, action)
+                    title = self.display_name(CLIMATE_LABELS.get(current, current or "--"))
+                    choices = [[climate_token(option), self.display_name(CLIMATE_LABELS.get(option, option))[:16]]
+                               for option in options] if action not in hidden and len(options) > 1 else []
+                    climate.append([title, climate_token(current) if current else -1, choices])
+            layout.append([identity, kind, names[identity], value, caption, advanced, cct, climate])
 
         metadata = getattr(self.hass, "data", {}).get("homeknob", {}).get("panel", {})
         self.broker.publish(f"{self.base}/homeknob/pages", json.dumps(
-            {"rev": self.revision, "layout": layout, "bridge": metadata.get("bridge_version")},
+            {"rev": self.revision, "layout": layout, "control_schema": self.control_schema, "bridge": metadata.get("bridge_version")},
             ensure_ascii=False, separators=(",", ":")
         ).encode(), retain=False)
     def _command(self, topic, payload, retained):
@@ -173,7 +221,11 @@ class HomeKnob:
         action = data.get("action", "set")
         value, enabled = data.get("value"), data.get("enabled")
         if (type(value) is not int or type(enabled) is not bool
-                or action not in ("set", "power", "stop", "scene", "playback")):
+                or action not in ("set", "power", "stop", "scene", "playback", "open", "close", "previous", "next", "cct", "mode", "fan")):
+            return
+        if action in ("open", "close", "previous", "next", "cct", "mode", "fan") and (
+                self.control_schema != 1 or type(data.get("control_schema")) is not int
+                or data["control_schema"] != self.control_schema):
             return
         target = None
         sequence = 0
@@ -188,7 +240,7 @@ class HomeKnob:
             self.last_scene[identity] = sequence
         elif kind == 5 or (action == "stop" and kind != 2) or (action == "playback" and kind != 4):
             return
-        separate = action == "playback" or (action == "power" and kind in (1, 4))
+        separate = action in ("playback", "previous", "next", "mode", "fan") or (action == "power" and kind in (1, 4))
         key = (identity, action if separate else "value")
         self.pending[key] = (self.revision, action, value, enabled, target, sequence)
         if self.worker is None or self.worker.done():
@@ -213,7 +265,10 @@ class HomeKnob:
                         self.results[identity] = [sequence, False]
                         self.publish()
                     continue
+                if action in page.get("hidden", ()) or (action == "cct" and kind != 0) or (action in ("mode", "fan") and kind != 1):
+                    continue
                 command = ((entity.split(".", 1)[0], "turn_on", {}) if target
+                           else service_for(3, "set", value, enabled, state) if action == "cct"
                            else service_for(kind, action, value, enabled, state))
                 if not command:
                     continue

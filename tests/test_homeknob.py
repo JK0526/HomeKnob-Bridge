@@ -205,6 +205,29 @@ class DynamicLinkTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kind, LINK.TYPE_PUBLISH)
         self.assertEqual(LINK.parse_publish(message), (leaf, payload, False))
 
+    async def test_advanced_command_requires_negotiated_schema(self):
+        snapshot = await self.connect()
+        identity = self.layout[0]["id"]
+        payload = dict(id=identity, rev=snapshot["rev"], action="cct", value=4100, enabled=True)
+        self.knob._command("", json.dumps({**payload, "control_schema": 1}).encode(), False)
+        self.assertFalse(self.knob.pending)
+
+        report = dict(revision=1, normal=80, standby=10, dim_after=30, off_after=60,
+                      remember=True, control_schema=1)
+        await self.send(LINK.TYPE_PUBLISH, LINK.publish_payload(
+            f"{BASE}/homeknob/device", json.dumps(report).encode(), False))
+        advanced = await self.snapshot()
+        self.assertEqual(advanced["control_schema"], 1)
+        self.assertEqual(advanced["layout"][0][6][1], 3000)
+        self.assertNotEqual(advanced["rev"], snapshot["rev"])
+        payload["rev"] = advanced["rev"]
+        self.knob._command("", json.dumps(payload).encode(), False)
+        self.assertFalse(self.knob.pending)
+        self.knob._command("", json.dumps({**payload, "control_schema": 1}).encode(), False)
+        await self.knob.worker
+        self.assertEqual(self.calls[-1], ("light", "turn_on", {
+            "entity_id": "light.first", "color_temp_kelvin": 4100}))
+
     async def test_caption_and_authenticated_layout_receipt(self):
         self.states["light.first"].name = "客廳主燈"
         self.entry.options[LAYOUT.LAYOUT][1]["caption"] = "自訂下排"
@@ -269,7 +292,7 @@ def test_volume_uses_play_pause_and_keeps_wire_flags_compatible():
     view = controls.page_state(4, "media_player.test", state)
     assert view == [4, 42, False, 0, 100, 1, "%", 3, 48, 16397]
     assert controls.service_for(4, "playback", 42, False, state) == ("media_player", "media_pause", {})
-    assert controls.service_for(4, "playback", 42, True, state) == ("media_player", "media_play", {})
+    assert controls.service_for(4, "playback", 42, True, state) is None
     assert controls.service_for(4, "power", 42, True, state) == (
         "media_player", "volume_mute", {"is_volume_muted": False})
     state.attributes["supported_features"] = 8
@@ -288,3 +311,56 @@ def test_volume_support_is_checked_for_the_current_direction():
     state.attributes["supported_features"] = 16384
     assert controls.page_state(4, "media_player.test", state)[8] == 16
     assert controls.service_for(4, "playback", 0, True, state) == ("media_player", "media_play", {})
+
+
+def test_advanced_services_require_actual_capabilities():
+    controls = load_link_module("homeknob_controls")
+    switch = types.SimpleNamespace(domain="switch", state="off", attributes={})
+    assert controls.page_state(0, "switch.test", switch)[7] == controls.POWER
+    assert controls.service_for(0, "power", 0, True, switch) == ("switch", "turn_on", {})
+    assert controls.service_for(0, "set", 20, True, switch) is None
+    cover = types.SimpleNamespace(state="closed", attributes={"supported_features": 1 | 4 | 8})
+    assert controls.page_state(2, "cover.test", cover)[1] is None
+    assert controls.service_for(2, "set", 10, True, cover) is None
+    assert controls.service_for(2, "open", 0, True, cover) == ("cover", "open_cover", {})
+    assert controls.service_for(2, "close", 0, True, cover) is None
+    media = types.SimpleNamespace(state="playing", attributes={"supported_features": 32})
+    assert controls.page_state(4, "media_player.test", media, advanced=True)[1] == controls.NEXT
+    assert controls.service_for(4, "previous", 0, True, media) is None
+    assert controls.service_for(4, "next", 0, True, media) == ("media_player", "media_next_track", {})
+
+
+def test_climate_uses_actual_option_tokens_and_does_not_invent_a_setpoint():
+    controls = load_link_module("homeknob_controls")
+    modes = ["off", "cool", "heat", "dry", "fan_only", "vendor_mode"]
+    state = types.SimpleNamespace(state="fan_only", attributes={
+        "supported_features": 1 | 8, "min_temp": 16, "max_temp": 30,
+        "hvac_modes": modes, "fan_modes": ["auto", "silent", "low", "medium", "high"],
+    })
+    assert controls.climate_options(state, "mode") == modes[1:]
+    assert controls.service_for(1, "set", 240, True, state) is None
+    assert controls.service_for(1, "fan", controls.climate_token("silent"), True, state) == (
+        "climate", "set_fan_mode", {"fan_mode": "silent"})
+    assert controls.service_for(1, "mode", controls.climate_token("off"), True, state) is None
+    assert controls.service_for(1, "mode", controls.climate_token("vendor_mode"), True, state) == (
+        "climate", "set_hvac_mode", {"hvac_mode": "vendor_mode"})
+
+
+def test_automatic_name_survives_unavailable_and_renames():
+    entity = "light.living_room"
+    state = types.SimpleNamespace(state="on", attributes={"friendly_name": "客廳主燈"})
+    knob = KNOB.HomeKnob.__new__(KNOB.HomeKnob)
+    knob.hass = types.SimpleNamespace(states={entity: state})
+    knob.entity_names = {}
+    page = {"name": "", "kind": 0, "entities": [entity]}
+    assert knob.page_name(page) == "客廳主燈"
+    state.state = "unavailable"
+    state.attributes = {}
+    assert knob.page_name(page) == "客廳主燈"
+    state.state = "on"
+    state.attributes["friendly_name"] = "客廳壁燈"
+    assert knob.page_name(page) == "客廳壁燈"
+    assert page["name"] == ""
+    assert knob.page_name(dict(page, name="自訂燈光")) == "自訂燈光"
+    assert knob.page_name(dict(page, entities=[None])) == "燈光亮度"
+    assert knob.page_name({"kind": 5, "name": ""}) == "場景控制"

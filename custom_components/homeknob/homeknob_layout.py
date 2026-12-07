@@ -26,7 +26,7 @@ def load_pages(options):
     if LAYOUT not in options:
         return load_pages({LAYOUT: [{
             "id": f"{kind + 1:012x}", "kind": kind, "name": "", "caption": "", "enabled": True,
-            "entities": [_entity(options.get(key), DOMAINS[kind]) for key in
+            "entities": [_entity(options.get(key), "(?:light|switch)" if kind == 0 else DOMAINS[kind]) for key in
                          (PAGE_KEYS[kind:kind + 1] if kind < 5 else PAGE_KEYS[5:])],
         } for kind in range(len(TEMPLATES))]})
     raw = options[LAYOUT]
@@ -50,9 +50,12 @@ def load_pages(options):
             "caption": page.get("caption", "") if valid_name(page.get("caption", "")) else "",
 
             "enabled": page.get("enabled") is True,
-            "entities": [_entity(entities[i], DOMAINS[kind]) if i < len(entities) else None
+            "entities": [_entity(entities[i], "(?:light|switch)" if kind == 0 else DOMAINS[kind]) if i < len(entities) else None
                          for i in range(count)],
         })
+        if kind in (0, 1, 4) and isinstance(page.get("hidden"), (list, tuple)):
+            valid = {0: ("cct",), 1: ("mode", "fan"), 4: ("previous", "playback", "next")}[kind]
+            pages[-1]["hidden"] = [key for key in valid if key in page["hidden"]]
         ids.add(identity)
         if kind == 5:
             actions = page.get("actions")

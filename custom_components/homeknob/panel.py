@@ -9,11 +9,11 @@ from homeassistant.components import panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 
 from .homeknob import DEVICE_FIELDS, HomeKnob, valid_device_settings
-from .homeknob_controls import ADJUST, POWER, STOP, PLAYBACK, capabilities
+from .homeknob_controls import ADJUST, POWER, STOP, PLAYBACK, OPEN, CLOSE, PREVIOUS, NEXT, available, capabilities, climate_options
 from .homeknob_layout import DOMAINS, LAYOUT, MAX_NAME, MAX_PAGES, NAME_GLYPHS, load_pages
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 RELOAD_MESSAGE = "面板與 Bridge 的配置版本不相容，請重新載入 Home Assistant 頁面。"
 ASSET = Path(__file__).with_name("panel.js")
 DIAL_FONT = ASSET.with_name("homeknob-dial.woff")
@@ -62,7 +62,7 @@ def validate_layout(raw):
         else:
             names.append((f"第 {index} 頁下排名稱", page.get("caption")))
             entities = page.get("entities")
-            domains = (DOMAINS[kind],)
+            domains = ("light", "switch") if kind == 0 else (DOMAINS[kind],)
         for label, name in names:
             if not isinstance(name, str) or len(name) > MAX_NAME:
                 return "invalid_format", f"{label}須為最多 {MAX_NAME} 字的文字。"
@@ -100,10 +100,13 @@ def config(hass, connection, msg):
         devices.append(dict(id=knob.entry.entry_id, name=knob.entry.title,
                             online=knob.online, pages=pages, version=version(pages),
                             device=getattr(knob, "device", None),
+                            entity_names={entity: knob.entity_name(entity) for page in pages
+                                          if page["kind"] != 5
+                                          for entity in page["entities"] if entity},
                             synced=knob.online and knob.layout == pages
                             and knob.applied_revision == knob.revision))
-    entities = [{"id": state.entity_id, "name": state.name, "display": HomeKnob.display_name(state.name)}
-                for state in hass.states.async_all() if state.domain in (*DOMAINS, "script")]
+    entities = [{"id": state.entity_id, "name": state.name, "display": HomeKnob.display_name(state.attributes.get("friendly_name") or state.entity_id)}
+                for state in hass.states.async_all() if state.domain in (*DOMAINS, "script", "switch")]
     connection.send_result(msg["id"], dict(devices=devices, entities=entities, **hass.data["homeknob"]["panel"]))
 
 
@@ -145,7 +148,8 @@ def save(hass, connection, msg):
                 continue
             state = hass.states.get(entity)
             caps = capabilities(kind, state) if state and kind != 5 else None
-            if state and (kind == 5 or caps and caps[4] & (ADJUST | POWER | STOP | PLAYBACK)):
+            if available(state) and (caps and caps[4] & (ADJUST | POWER | STOP | PLAYBACK | OPEN | CLOSE | PREVIOUS | NEXT)
+                                     or kind == 1 and any(len(climate_options(state, key)) > 1 for key in ("mode", "fan"))):
                 continue
             previous_entities = previous.get("entities", [])
             if (previous.get("kind") == kind and index < len(previous_entities)
