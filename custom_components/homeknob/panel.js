@@ -238,6 +238,8 @@ class HomeKnobManager extends HTMLElement {
       .media-icons .playback{width:16.7cqw}
       .dial .sub{top:32%;font-size:6cqw;color:#a3a3a3}
       .dial .pill{left:20.6%;right:20.6%;height:14%;padding-top:3%;box-sizing:border-box;border-radius:100px;background:#252a33}
+      .dial .entry-pill{left:23.39%;right:23.39%;padding-inline:1cqw 5.75cqw}
+      .dial .entry-pill::after{content:attr(data-arrow);position:absolute;right:1.75cqw}
       .dial b.text{font-size:12cqw}
       .preview .dial{margin:14px auto;max-width:320px}
       .preview-grid{position:absolute;inset:31% 18% 22%;display:grid;grid-template-columns:1fr 1fr;gap:6%}
@@ -249,19 +251,20 @@ class HomeKnobManager extends HTMLElement {
       .dial b.kelvin{font-size:20cqw}
       .dial b small{display:inline;color:inherit;font-size:.4em}
       .dial .dots{top:86%;}
-      .dial.scene{box-shadow:none;background:radial-gradient(circle closest-side,black 0 94.85%,#42464f 94.85% 96.14%,black 96.14%)}
-      .dial.scene::before{inset:7.511%;mask:radial-gradient(farthest-side,transparent 88.889%,black 89%)}
-      .dial.scene::after{content:"";position:absolute;left:21.625%;top:78.375%;
-        width:4.721cqw;aspect-ratio:1;border-radius:50%;background:var(--accent);
-        transform:translate(-50%,-50%);box-shadow:56.75cqw 0 0 var(--accent);pointer-events:none}
-      .dial.scene span,.dial.scene b{font-family:${dialFont},"Noto Sans TC",sans-serif;font-weight:700;
-        left:50%;right:auto;line-height:1.25;transform:translate(-50%,-50%)}
-      .dial.scene span{width:51.502%;font-size:7.725cqw}
-      .dial.scene span:first-child{top:27.468%}
-      .dial.scene .caption{top:70.386%}
-      .dial.scene b{top:49.142%;width:68.67%;font-size:12.017cqw}
-      .dial.scene .dots{top:81.33%;transform:translateY(-50%);gap:1.502cqw}
-      .dial.scene .dots i{width:2.36cqw}
+      .dial.scene{background:none;box-shadow:none}
+      .dial.scene::before{display:none}
+      .scene svg{z-index:0;position:absolute;inset:0;width:100%;height:100%}
+      .scene .scene-arc{stroke:var(--accent)}
+      .scene.offline .scene-arc{opacity:.22}
+      .dial.scene span,.dial.scene b{z-index:1;font-family:${dialFont},"Noto Sans TC",sans-serif}
+      .dial.scene span:first-child{top:17.5%;font-size:7.725cqw}
+      .dial.scene .sub{top:33.1%;font-size:5.58cqw;font-weight:400}
+      .dial.scene .caption{top:70%;color:var(--accent);font-size:7.3cqw}
+      .dial.scene.offline .caption{color:#a3a3a3}
+      .dial.scene b{top:49.1%;left:15.65%;right:15.65%;font-size:12.017cqw}
+      .dial.scene .dots{top:86.91%;transform:translateY(-50%);gap:2.146cqw}
+      .dial.scene .dots i{width:2.146cqw;background:#333}
+      .dial.scene .dots i.active{background:var(--accent)}
       .dots{position:absolute;top:86%;left:0;right:0;display:flex;justify-content:center;gap:1.6cqw}
       .dots i{width:2.4cqw;aspect-ratio:1;background:#42464f;border-radius:50%}
       .dots i.active{background:var(--accent)}
@@ -368,6 +371,12 @@ class HomeKnobManager extends HTMLElement {
       const value = add(dial, "b", ["75%", "26°", "50%", "3000K", "35%", "回家"][page.kind]);
       dial.style.setProperty("--progress", [202.5, 162, 135, 72, 94.5, 270][page.kind] + "deg");
       dial.classList.toggle("scene", page.kind === 5);
+      if (page.kind === 5) {
+        dial.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 466 466" aria-hidden="true">' +
+          '<circle cx="233" cy="233" r="231" fill="#35363a"/><circle cx="233" cy="233" r="218" fill="#050505"/>' +
+          '<path class="scene-arc" d="M98.65 367.35 A190 190 0 1 1 367.35 367.35" ' +
+          'fill="none" stroke-width="8" stroke-linecap="round"/></svg>');
+      }
       let slot = 0;
       const caption = add(dial, "span");
       caption.className = "caption";
@@ -397,10 +406,16 @@ class HomeKnobManager extends HTMLElement {
         const fallback = ["客廳燈光", "冷房模式", "客廳窗簾", "暖白光", "客廳音響"];
         if (page.kind === 5) {
           value.textContent = Array.from(item?.name || friendly || entity || "未綁定").slice(0,24).join("");
-          caption.textContent = "按壓執行";
-          dots.replaceChildren(...page.actions.map((_, index) => {
+          sub.textContent = (slot + 1) + " / " + page.actions.length;
+          const online = this.device.online && page.actions.some(action => {
+            const state = this.client.states?.[action.entity]?.state;
+            return state && state !== "unavailable" && (state !== "unknown" || action.entity.startsWith("scene."));
+          });
+          dial.classList.toggle("offline", !online);
+          caption.textContent = online ? "按壓執行" : "未連線";
+          dots.replaceChildren(...this.pages.filter(item => item.enabled).map(item => {
             const dot = document.createElement("i");
-            dot.classList.toggle("active", index === slot);
+            dot.classList.toggle("active", item.id === page.id);
             return dot;
           }));
         } else {
@@ -441,11 +456,15 @@ class HomeKnobManager extends HTMLElement {
           }
           caption.textContent = secondary ? "‹ 返回" : variant === "offline" ? "未連線" :
             variant === "off" ? "按壓開啟" : variant === "cct" ? "返回亮度" :
-            page.caption || (has("cct") ? "色溫 3000K ›" : page.kind === 0 ? "已開啟" :
+            page.caption || (has("cct") ? "色溫 3000K" : page.kind === 0 ? "已開啟" :
               page.kind === 1 ? "冷房 · 自動" : page.kind === 2 ? (flags & 8 ? "按壓停止" : "左關 · 右開") :
               page.kind === 4 && userFeatures.length ? "" : fallback[page.kind]);
           caption.classList.toggle("pill", secondary || variant === "cct" ||
             variant === "main" && (has("cct") || has("mode") || has("fan")));
+          const entryPill = variant === "cct" ||
+            variant === "main" && (has("cct") || has("mode") || has("fan"));
+          caption.classList.toggle("entry-pill", entryPill);
+          caption.dataset.arrow = entryPill ? (variant === "cct" ? "‹" : "›") : "";
           grid.className = secondary ? "preview-grid" + (variant === "menu" ? " menu" : "") : "";
           grid.replaceChildren();
           if (secondary) {
