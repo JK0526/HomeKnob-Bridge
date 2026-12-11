@@ -1,4 +1,4 @@
-# HomeKnob Bridge 1.1.1
+# HomeKnob Bridge 1.2.0
 
 Home Assistant 自訂整合，透過區網加密連線管理 HomeKnob 設備。可逐台設定控制頁、實體綁定及進階能力。支援燈光亮度與色溫、冷氣模式與風量、窗簾、媒體播放與切歌、場景及螢幕設定。
 
