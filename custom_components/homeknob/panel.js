@@ -789,6 +789,10 @@ class HomeKnobManager extends HTMLElement {
             status.textContent = "旋鈕已套用配置";
             break;
           }
+          if (device?.error) {
+            status.textContent = "旋鈕未套用：" + device.error;
+            break;
+          }
         }
       } catch (error) {
         if (error.code === "schema_mismatch" || error.code === "unknown_command") {

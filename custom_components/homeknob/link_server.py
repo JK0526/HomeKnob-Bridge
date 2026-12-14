@@ -22,6 +22,7 @@ from .server_close import async_close_server
 from .link_protocol import (
   HANDSHAKE_TIMEOUT_S,
   IDLE_TIMEOUT_S,
+  LEGACY_PANEL_FRAME,
   MAX_PAYLOAD,
   MAX_STREAM_CHUNK,
   MODE_PAIR,
@@ -57,6 +58,7 @@ from .link_protocol import (
   publish_payload,
   session_keys,
   split_body,
+  publish_data_limit,
   stream_begin_payload,
 )
 
@@ -104,6 +106,8 @@ class _Connection:
     self.subscriptions: Set[str] = set()
     # The largest stream the panel announced (0: it takes no streams).
     self.rx_max = 0
+    # The largest frame body the panel receives (hello "mf"; v1.2.0 until it says more).
+    self.frame_max = LEGACY_PANEL_FRAME
     self._sealer: Optional[Sealer] = None
     # Frames wait unsealed: the writer seals them in the order they leave, so
     # stream frames and the frames queued between them keep the counter order.
@@ -139,14 +143,20 @@ class _Connection:
       return
     self._queue.put_nowait((frame_type, payload))
 
+  def publish_limit(self, topic: str) -> int:
+    """The most data bytes one publish to `topic` may carry for this panel."""
+    return publish_data_limit(topic, self.frame_max)
+
   def send_publish(self, topic: str, payload: bytes, retain: bool) -> None:
-    if len(payload) > MAX_PAYLOAD:
-      if len(payload) <= self.rx_max:
-        self.send_stream(topic, payload, retain)
-        return
+    if len(payload) > MAX_PAYLOAD and len(payload) <= self.rx_max:
+      self.send_stream(topic, payload, retain)
+      return
+    if len(payload) > self.publish_limit(topic):
+      # The panel would close the link on a frame its buffer cannot hold and
+      # reconnect for the same frame, so it is not sent.
       if self._server.log_due(f"large:{topic}"):
-        _LOGGER.warning("HomeTiles link: %s has %d bytes, more than panel %s accepts; dropped",
-                        topic, len(payload), self.device_id)
+        _LOGGER.warning("HomeTiles link: %s has %d bytes, more than panel %s accepts (%d); dropped",
+                        topic, len(payload), self.device_id, self.publish_limit(topic))
       return
     self.send(TYPE_PUBLISH, publish_payload(topic, payload, retain))
 
@@ -406,6 +416,7 @@ class LinkServer:
       connection.ha_prefix = target.ha_prefix
       connection.mode = MODE_SESSION
       connection.rx_max = hello.get("rx", 0)
+      connection.frame_max = hello.get("mf", LEGACY_PANEL_FRAME)
     else:
       ha_prefix = self._accept_pairing(hello["id"], hello["base"])
       if ha_prefix is None:

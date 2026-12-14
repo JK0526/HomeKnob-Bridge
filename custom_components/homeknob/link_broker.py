@@ -52,6 +52,9 @@ class PanelSession(Protocol):
   def send_publish(self, topic: str, payload: bytes, retain: bool) -> None:
     ...
 
+  def publish_limit(self, topic: str) -> int:
+    ...
+
 
 class _Subscription:
   __slots__ = ("topic_filter", "deliver", "active")

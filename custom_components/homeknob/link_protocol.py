@@ -36,6 +36,10 @@ MAX_PAYLOAD = 65_535
 MAX_STREAM = 2 * 1024 * 1024
 MAX_STREAM_CHUNK = 8192
 MAX_HELLO = 512
+# Frame body (type, payload, tag) a panel takes when it announces nothing:
+# the 16 KiB receive buffer of the v1.2.0 firmware. A panel that receives whole
+# frames of up to MAX_FRAME says so with "mf" in its hello.
+LEGACY_PANEL_FRAME = 16_384
 TAG_LENGTH = 16
 NONCE_LENGTH = 16
 KEY_LENGTH = 32
@@ -166,6 +170,17 @@ def publish_payload(topic: str, payload: bytes, retain: bool) -> bytes:
   return bytes([FLAG_RETAIN if retain else 0]) + struct.pack(">H", len(encoded)) + encoded + payload
 
 
+def publish_data_limit(topic: str, frame_max: int = LEGACY_PANEL_FRAME) -> int:
+  """The most data bytes a publish to `topic` may carry for a panel whose
+  receive buffer holds `frame_max` bytes of frame body.
+
+  A sealed publish frame body is type (1) + flags (1) + topic length (2) +
+  topic + data + tag (16); the 4 byte length header is not part of it.
+  """
+  overhead = 1 + 1 + 2 + len(topic.encode("utf-8")) + TAG_LENGTH
+  return max(0, min(MAX_PAYLOAD, frame_max - overhead))
+
+
 def parse_publish(payload: bytes) -> Tuple[str, bytes, bool]:
   """(topic, payload, retain) of a publish frame."""
   topic, rest, retain = _parse_topic_header(payload)
@@ -262,13 +277,19 @@ def parse_hello(payload: bytes) -> Dict[str, Any]:
     rx = hello.get("rx")
     valid_rx = isinstance(rx, int) and not isinstance(rx, bool) and MAX_PAYLOAD < rx <= MAX_STREAM
     result["rx"] = rx if valid_rx else 0
+    # The largest frame body the panel receives. Missing or out of range: the
+    # v1.2.0 limit, which every firmware takes.
+    frame_max = hello.get("mf")
+    valid_mf = (isinstance(frame_max, int) and not isinstance(frame_max, bool)
+                and LEGACY_PANEL_FRAME < frame_max <= MAX_FRAME)
+    result["mf"] = frame_max if valid_mf else LEGACY_PANEL_FRAME
   elif mode != MODE_PAIR:
     raise ProtocolError("hello_mode")
   return result
 
 
 def build_hello(device_id: str, base: str, mode: str, kid: Optional[str] = None,
-                nonce: Optional[bytes] = None, rx: int = 0) -> bytes:
+                nonce: Optional[bytes] = None, rx: int = 0, mf: int = 0) -> bytes:
   """The panel's hello (used by the tests; the firmware builds its own)."""
   hello: Dict[str, Any] = {"v": VERSION, "id": device_id, "base": base, "mode": mode}
   if mode == MODE_SESSION:
@@ -276,6 +297,8 @@ def build_hello(device_id: str, base: str, mode: str, kid: Optional[str] = None,
     hello["n"] = (nonce or b"").hex()
     if rx:
       hello["rx"] = rx
+    if mf:
+      hello["mf"] = mf
   return json.dumps(hello, separators=(",", ":")).encode("utf-8")
 
 

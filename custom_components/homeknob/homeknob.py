@@ -15,11 +15,19 @@ from .homeknob_controls import (
     CLIMATE_LABELS, climate_options, climate_token,
 )
 
-from .homeknob_layout import NAME_GLYPHS, TEMPLATES, load_pages
+from .homeknob_layout import LAYOUT, NAME_GLYPHS, TEMPLATES, load_pages
+from .link_protocol import publish_data_limit
 
 _LOGGER = logging.getLogger(__name__)
 KIND = "homeknob"
 DEVICE_FIELDS = ("normal", "standby", "dim_after", "off_after", "remember")
+# Capacity of one climate option list in the firmware (HK_MAX_CLIMATE_OPTIONS).
+MAX_CLIMATE_OPTIONS = 24
+CLIMATE_KIND = {"mode": "模式", "fan": "風量"}
+
+
+class SnapshotRejected(Exception):
+    """A pages message the panel cannot take; its text says why."""
 
 
 def valid_device_settings(data):
@@ -54,6 +62,10 @@ class HomeKnob:
         self.last_scene = {}
         self.results = {}
         self.worker = None
+        # The last pages message the panel took, why the next one was held back,
+        # and the largest message the panel was last known to take.
+        self._published = None
+        self.publish_error = self._logged_error = self.known_limit = None
         self.untrack = lambda: None
         self.subscriptions = [
             broker.subscribe(f"{self.base}/stat/connected", self._connected),
@@ -63,8 +75,9 @@ class HomeKnob:
         ]
         self._bind()
 
-    def _reset(self):
-        self.revision = secrets.token_hex(8)
+    def _reset(self, revision=None):
+        self.revision = revision or secrets.token_hex(8)
+        self._published = None
         self.pending.clear()
         self.last_scene = {}
         self.results = {}
@@ -155,13 +168,10 @@ class HomeKnob:
         entity = page["entities"][0] if kind != 5 else None
         return page["name"] or (self.entity_name(entity) if entity else TEMPLATES[kind])
 
-    def publish(self):
-        names = {identity: self.page_name(page) for identity, page in self.pages.items()}
-        if names != self.published_names:
-            self._reset()
-            self.published_names = names
+    def _payload(self, pages, names, revision, results):
+        """The final pages message; SnapshotRejected when the panel cannot take it."""
         layout = []
-        for identity, page in self.pages.items():
+        for identity, page in pages.items():
             kind = page["kind"]
             if kind == 5:
                 actions = []
@@ -172,7 +182,7 @@ class HomeKnob:
                     status = UNBOUND if not entity else READY if available(state, scene=entity.startswith("scene.")) else UNAVAILABLE
                     actions.append([action["id"], self.display_name(label), status])
                 layout.append([identity, kind, names[identity], [1, 1, 1, -1], "",
-                               None, None, actions, self.results.get(identity)])
+                               None, None, actions, results.get(identity)])
                 continue
             entity = page["entities"][0]
             state = self.snapshot(kind, entity)
@@ -195,16 +205,87 @@ class HomeKnob:
                 for action, current in (("mode", state.state), ("fan", state.attributes.get("fan_mode"))):
                     options = climate_options(state, action)
                     title = self.display_name(CLIMATE_LABELS.get(current, current or "--"))
+                    if action not in hidden and len(options) > MAX_CLIMATE_OPTIONS:
+                        raise SnapshotRejected(
+                            f"「{names[identity]}」的冷氣{CLIMATE_KIND[action]}選項有 {len(options)} 個，"
+                            f"超過旋鈕上限 {MAX_CLIMATE_OPTIONS} 個。請在該頁隱藏此選項。")
                     choices = [[climate_token(option), self.display_name(CLIMATE_LABELS.get(option, option))[:16]]
                                for option in options] if action not in hidden and len(options) > 1 else []
                     climate.append([title, climate_token(current) if current else -1, choices])
             layout.append([identity, kind, names[identity], value, caption, advanced, cct, climate])
 
         metadata = getattr(self.hass, "data", {}).get("homeknob", {}).get("panel", {})
-        self.broker.publish(f"{self.base}/homeknob/pages", json.dumps(
-            {"rev": self.revision, "layout": layout, "control_schema": self.control_schema, "bridge": metadata.get("bridge_version")},
+        return json.dumps(
+            {"rev": revision, "layout": layout, "control_schema": self.control_schema, "bridge": metadata.get("bridge_version")},
             ensure_ascii=False, separators=(",", ":")
-        ).encode(), retain=False)
+        ).encode()
+
+    @property
+    def pages_topic(self):
+        return f"{self.base}/homeknob/pages"
+
+    def publish_limit(self):
+        """Data bytes the panel takes in one pages message.
+
+        The connected panel's announced limit; the last one seen while it is
+        away; the v1.2.0 limit when nothing is known."""
+        session = self.broker.session(self.entry.data.get("device_id"))
+        limit = getattr(session, "publish_limit", lambda topic: None)(self.pages_topic)
+        if limit is not None:
+            self.known_limit = limit
+        return self.known_limit if self.known_limit is not None else publish_data_limit(self.pages_topic)
+
+    def capacity_error(self, raw_pages):
+        """Why a candidate layout (the validated option list) cannot be shown, or None."""
+        pages = {page["id"]: page for page in load_pages({LAYOUT: raw_pages}) if page["enabled"]}
+        names = {identity: self.page_name(page) for identity, page in pages.items()}
+        try:
+            size = len(self._payload(pages, names, self.revision or "0" * 16, {}))
+        except SnapshotRejected as error:
+            return str(error)
+        limit = self.publish_limit()
+        if size > limit:
+            return (f"頁面配置約 {size} bytes，超過旋鈕可接收的 {limit} bytes。"
+                    "請減少頁面、冷氣選項或縮短名稱。")
+        return None
+
+    def _reject(self, reason):
+        self.publish_error = reason
+        if reason != self._logged_error:
+            self._logged_error = reason
+            _LOGGER.warning("HomeKnob page configuration not sent: %s", reason)
+
+    def publish(self, force=False):
+        """Send the pages message. Identical content is not sent again, except
+        `force`: the answer to a command is the feedback the panel waits for."""
+        if not self.online:
+            return  # Nothing is delivered; the panel gets a full snapshot when it connects.
+        names = {identity: self.page_name(page) for identity, page in self.pages.items()}
+        reset = names != self.published_names
+        # A new revision only takes effect once the snapshot that carries it is accepted.
+        revision = secrets.token_hex(8) if reset else self.revision
+        try:
+            payload = self._payload(self.pages, names, revision, {} if reset else self.results)
+        except SnapshotRejected as error:
+            self._reject(str(error))
+            return
+        limit = self.publish_limit()
+        if len(payload) > limit:
+            self._reject(f"頁面配置 {len(payload)} bytes，超過旋鈕可接收的 {limit} bytes。"
+                         "未送出，旋鈕保留上一次有效的配置。")
+            return
+        if reset:
+            self._reset(revision)
+            self.published_names = names
+        elif payload == self._published and not force:
+            self.publish_error = self._logged_error = None  # valid again, and the panel already has it
+            return
+        if self.broker.publish(self.pages_topic, payload, retain=False):
+            self._published = payload
+            self.publish_error = self._logged_error = None
+        else:
+            self._published = None
+
     def _command(self, topic, payload, retained):
         if not self.online or retained or len(payload) > 256:
             return
@@ -280,10 +361,12 @@ class HomeKnob:
                     accepted = True
                 except HomeAssistantError as error:
                     _LOGGER.warning("HomeKnob action failed: %s", error)
+                except Exception as error:  # One bad service call must not stop the queue.
+                    _LOGGER.warning("HomeKnob action failed unexpectedly (%s): %s", type(error).__name__, error)
                 finally:
                     if target and revision == self.revision:
                         self.results[identity] = [sequence, accepted]
-                    self.publish()
+                    self.publish(force=True)
 
     async def close(self):
         self.online = False

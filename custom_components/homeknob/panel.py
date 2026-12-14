@@ -103,6 +103,7 @@ def config(hass, connection, msg):
                             entity_names={entity: knob.entity_name(entity) for page in pages
                                           if page["kind"] != 5
                                           for entity in page["entities"] if entity},
+                            error=getattr(knob, "publish_error", None),
                             synced=knob.online and knob.layout == pages
                             and knob.applied_revision == knob.revision))
     entities = [{"id": state.entity_id, "name": state.name, "display": HomeKnob.display_name(state.attributes.get("friendly_name") or state.entity_id)}
@@ -130,6 +131,11 @@ def save(hass, connection, msg):
     pages = msg["pages"]
     if error := validate_layout(pages):
         connection.send_error(msg["id"], *error)
+        return
+    check = getattr(knob, "capacity_error", None)
+    if check and (reason := check(pages)):
+        # Checked before the layout is stored: the last valid one stays in force.
+        connection.send_error(msg["id"], "capacity_exceeded", reason)
         return
     old = {page["id"]: page for page in original}
     for page in pages:
