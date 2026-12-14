@@ -312,30 +312,6 @@ class SnapshotCapacityTest(unittest.IsolatedAsyncioTestCase):
         knob3.broker.has_session = False
         self.assertIn("超過旋鈕可接收", knob3.capacity_error(big))
 
-    def test_climate_options_beyond_the_firmware_capacity_are_refused_not_cut(self):
-        pages, states = climate_pages(1, options=24, label_chars=1)
-        knob, broker, _ = make_knob(pages, states, FakeBroker(frame_max=70_000))
-        online(knob, 1)
-        row = json.loads(broker.sent[-1])["layout"][0]
-        self.assertEqual([len(group[2]) for group in row[7]], [24, 24])
-        sent = len(broker.sent)
-        states["climate.c1"] = climate_state(25, 1)
-        knob.publish()
-        self.assertEqual(len(broker.sent), sent)  # the last valid snapshot stays in force
-        self.assertIn("24", knob.publish_error)
-        self.assertIn("隱藏", knob.publish_error)
-        self.assertIn("25", knob.capacity_error(pages))
-        # Hiding the control is the user's explicit choice and is accepted.
-        hidden = [dict(pages[0], hidden=["mode", "fan"])]
-        self.assertIsNone(knob.capacity_error(hidden))
-        states["climate.c1"] = climate_state(24, 1)
-        knob.publish()
-        self.assertEqual(len(broker.sent), sent)      # same as what the panel already shows
-        self.assertIsNone(knob.publish_error)
-        states["climate.c1"].state = "heat"
-        knob.publish()
-        self.assertEqual(len(broker.sent), sent + 1)
-
     def test_the_revision_of_a_held_back_snapshot_is_not_adopted(self):
         pages, states = lights(2)
         for page in pages:

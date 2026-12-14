@@ -26,10 +26,6 @@ MAX_CLIMATE_OPTIONS = 24
 CLIMATE_KIND = {"mode": "模式", "fan": "風量"}
 
 
-class SnapshotRejected(Exception):
-    """A pages message the panel cannot take; its text says why."""
-
-
 def valid_device_settings(data):
     normal, standby, dim, off, remember = (data.get(key) for key in DEVICE_FIELDS)
     return (all(type(value) is int for value in (normal, standby, dim, off))
@@ -66,6 +62,9 @@ class HomeKnob:
         # and the largest message the panel was last known to take.
         self._published = None
         self.publish_error = self._logged_error = self.known_limit = None
+        # Climate option lists that were hidden for exceeding the panel's capacity.
+        self.warnings, self._logged_warnings = {}, set()
+        self.stats = {"sent": 0, "deduped": 0, "rejected": 0}
         self.untrack = lambda: None
         self.subscriptions = [
             broker.subscribe(f"{self.base}/stat/connected", self._connected),
@@ -132,6 +131,7 @@ class HomeKnob:
 
     def _connected(self, topic, payload, retained):
         self.online = payload == b"1"
+        _LOGGER.debug("HomeKnob %s link %s; snapshots %s", self.base, "up" if self.online else "down", self.stats)
         self.control_schema = 0
         self.device = None
         self._reset()
@@ -169,8 +169,13 @@ class HomeKnob:
         return page["name"] or (self.entity_name(entity) if entity else TEMPLATES[kind])
 
     def _payload(self, pages, names, revision, results):
-        """The final pages message; SnapshotRejected when the panel cannot take it."""
+        """The final pages message and the warnings found while building it.
+
+        A climate option list above the panel's capacity is not cut: that one
+        list is sent empty (the control is hidden, as when it has fewer than two
+        options) and a warning names it. Everything else is unaffected."""
         layout = []
+        warnings = {}
         for identity, page in pages.items():
             kind = page["kind"]
             if kind == 5:
@@ -205,20 +210,41 @@ class HomeKnob:
                 for action, current in (("mode", state.state), ("fan", state.attributes.get("fan_mode"))):
                     options = climate_options(state, action)
                     title = self.display_name(CLIMATE_LABELS.get(current, current or "--"))
-                    if action not in hidden and len(options) > MAX_CLIMATE_OPTIONS:
-                        raise SnapshotRejected(
-                            f"「{names[identity]}」的冷氣{CLIMATE_KIND[action]}選項有 {len(options)} 個，"
-                            f"超過旋鈕上限 {MAX_CLIMATE_OPTIONS} 個。請在該頁隱藏此選項。")
+                    overflow = action not in hidden and len(options) > MAX_CLIMATE_OPTIONS
+                    if overflow:
+                        warnings[(identity, action)] = (
+                            f"設備「{getattr(self.entry, 'title', self.base)}」頁面「{names[identity]}」"
+                            f"（{entity}）的冷氣{CLIMATE_KIND[action]}選項共 {len(options)} 個，"
+                            f"超過旋鈕上限 {MAX_CLIMATE_OPTIONS} 個，已隱藏該組選項；其他控制不受影響。"
+                            "請減少該實體的選項，或在頁面設定隱藏此選項。")
                     choices = [[climate_token(option), self.display_name(CLIMATE_LABELS.get(option, option))[:16]]
-                               for option in options] if action not in hidden and len(options) > 1 else []
+                               for option in options] if action not in hidden and len(options) > 1 and not overflow else []
                     climate.append([title, climate_token(current) if current else -1, choices])
             layout.append([identity, kind, names[identity], value, caption, advanced, cct, climate])
 
         metadata = getattr(self.hass, "data", {}).get("homeknob", {}).get("panel", {})
-        return json.dumps(
+        payload = json.dumps(
             {"rev": revision, "layout": layout, "control_schema": self.control_schema, "bridge": metadata.get("bridge_version")},
             ensure_ascii=False, separators=(",", ":")
         ).encode()
+        return payload, warnings
+
+    @property
+    def publish_warnings(self):
+        return list(self.warnings.values())
+
+    def _set_warnings(self, warnings):
+        """Keep the current warnings; log each one once until it is gone."""
+        self.warnings = warnings
+        for key in [key for key in self._logged_warnings if key not in warnings]:
+            self._logged_warnings.discard(key)
+        for key, text in warnings.items():
+            if key not in self._logged_warnings:
+                self._logged_warnings.add(key)
+                _LOGGER.warning("HomeKnob climate options hidden: %s", text)
+
+    def diagnostic_summary(self):
+        return {**self.stats, "warnings": len(self.warnings), "error": bool(self.publish_error)}
 
     @property
     def pages_topic(self):
@@ -239,10 +265,7 @@ class HomeKnob:
         """Why a candidate layout (the validated option list) cannot be shown, or None."""
         pages = {page["id"]: page for page in load_pages({LAYOUT: raw_pages}) if page["enabled"]}
         names = {identity: self.page_name(page) for identity, page in pages.items()}
-        try:
-            size = len(self._payload(pages, names, self.revision or "0" * 16, {}))
-        except SnapshotRejected as error:
-            return str(error)
+        size = len(self._payload(pages, names, self.revision or "0" * 16, {})[0])
         limit = self.publish_limit()
         if size > limit:
             return (f"頁面配置約 {size} bytes，超過旋鈕可接收的 {limit} bytes。"
@@ -264,13 +287,11 @@ class HomeKnob:
         reset = names != self.published_names
         # A new revision only takes effect once the snapshot that carries it is accepted.
         revision = secrets.token_hex(8) if reset else self.revision
-        try:
-            payload = self._payload(self.pages, names, revision, {} if reset else self.results)
-        except SnapshotRejected as error:
-            self._reject(str(error))
-            return
+        payload, warnings = self._payload(self.pages, names, revision, {} if reset else self.results)
+        self._set_warnings(warnings)
         limit = self.publish_limit()
         if len(payload) > limit:
+            self.stats["rejected"] += 1
             self._reject(f"頁面配置 {len(payload)} bytes，超過旋鈕可接收的 {limit} bytes。"
                          "未送出，旋鈕保留上一次有效的配置。")
             return
@@ -279,8 +300,10 @@ class HomeKnob:
             self.published_names = names
         elif payload == self._published and not force:
             self.publish_error = self._logged_error = None  # valid again, and the panel already has it
+            self.stats["deduped"] += 1
             return
         if self.broker.publish(self.pages_topic, payload, retain=False):
+            self.stats["sent"] += 1
             self._published = payload
             self.publish_error = self._logged_error = None
         else:

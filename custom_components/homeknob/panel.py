@@ -104,6 +104,7 @@ def config(hass, connection, msg):
                                           if page["kind"] != 5
                                           for entity in page["entities"] if entity},
                             error=getattr(knob, "publish_error", None),
+                            warnings=list(getattr(knob, "publish_warnings", [])),
                             synced=knob.online and knob.layout == pages
                             and knob.applied_revision == knob.revision))
     entities = [{"id": state.entity_id, "name": state.name, "display": HomeKnob.display_name(state.attributes.get("friendly_name") or state.entity_id)}

@@ -466,6 +466,9 @@ class HomeKnobManager extends HTMLElement {
       return;
     }
     root.querySelector("#status").textContent = this.device.online ? "● 已連線" : "○ 未連線";
+    for (const text of [...(this.device.warnings || []), ...(this.device.error ? [this.device.error] : [])]) {
+      add(body, "p", "⚠ " + text).style.color = "var(--error-color)";
+    }
     select(body, "設備", this.data.devices.map(d => [d.id, d.name]), this.device.id, id => {
       if (!(this.dirty || this.deviceDraft) || confirm("放棄目前未儲存的修改？")) {
         this.deviceDraft = null;
