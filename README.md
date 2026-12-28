@@ -1,6 +1,15 @@
-# HomeKnob Bridge 1.2.1
+# HomeKnob Bridge 1.3.0
 
 Home Assistant 自訂整合，透過區網加密連線管理 HomeKnob 設備。可逐台設定控制頁、實體綁定及進階能力。支援燈光亮度與色溫、冷氣模式與風量、窗簾、媒體播放與切歌、場景及螢幕設定。
+
+## 支援機型
+
+| 機型 | 螢幕 | 韌體包 |
+| --- | --- | --- |
+| VIEWE UEDX46460015-MD50ET | 466 × 466、觸控 | `HomeKnob-Firmware-VIEWE-<版本>.zip` |
+| Nextion ONX2424G013 | 240 × 240、無觸控 | `HomeKnob-Firmware-ONX2424G013-<版本>.zip` |
+
+韌體包附在 [Releases](https://github.com/JK0526/HomeKnob-Bridge/releases)，兩個機型不可混用，燒錄工具會核對機型。管理面板的預覽目前一律顯示 VIEWE 的觸控版型，ONX2424G013 實際畫面不同，功能相同。
 
 ## 安裝及升級
 
